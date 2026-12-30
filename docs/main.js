@@ -1,5 +1,5 @@
-import {Game,parts,objects} from './game.js?v=050'
-import {load,save,writable} from './save.js?v=050'
+import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds} from './game.js?v=060'
+import {load,save,writable} from './save.js?v=060'
 
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
 let game=new Game(await load(),save)
@@ -21,62 +21,87 @@ function point(e){
   return {x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*720/r.height}
 }
 let drag=null
-const rows=[250,380,510], trays=[475,712]
+const rows=[250,380,510]
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
 function move(p){
   aim={x:clamp(p.x,60,1140),y:clamp(p.y,190,545)}
 }
 function overBench(){return aim.x>=330&&aim.x<850}
-let panel=false
+let panel=false,selected=0
+const colors=['#bfd1da',mint,'#d2a7ff',gold]
 const price=()=>game.price*(game.buff>0?2:1)
+const slots=Array.from({length:limit},(_,i)=>[407+i%4*123,465+Math.floor(i/4)*69])
+const slotAt=(x,y)=>slots.findIndex(([u,v])=>Math.abs(x-u)<61&&Math.abs(y-v)<34)
+const cards=jobs.map((_,i)=>[57+i%3*366,116+Math.floor(i/3)*132])
 function help(){
-  if(drag?.object!==undefined)return 'Отпусти технику на верстаке между котами'
-  if(drag)return 'Поставь деталь на чертёж справа'
-  if(game.complete)return 'Готово! Нажми «Сдать заказ» справа'
+  if(drag?.object!==undefined)return 'Отпусти на верстаке для покупки'
+  if(drag)return 'Перетащи на чертёж для установки или замены'
   if(game.busy)return 'Нажимай на технику, чтобы помочь котам'
-  if(game.ready)return 'Перетащи детали на чертёж справа'
-  return 'На верстак: '+objects.filter((_,i)=>game.needed(i)).join(', ')
+  if(game.complete)return 'Продай изделие или замени детали на лучшие'
+  if(game.free<3)return 'Нужно 3 места. Установи или продай детали'
+  if(game.stock.some(p=>game.needed(p.k)))return 'Перетащи деталь со склада на чертёж справа'
+  return 'Нажми на лот для осмотра или тяни на верстак'
 }
 function panelClick(x,y){
-  if(x>=610&&x<=868&&y>=406&&y<=478){
-    game=new Game(null,save)
-    game.save()
-    flash=0
-    game.message('Новая игра')
+  if(panel==='lot'){
+    if(y>=472&&y<=544){
+      if(x>=325&&x<=575)panel=false
+      if(x>=595&&x<=875){game.start(selected);panel=false}
+    }
+    return
+  }
+  if(panel==='reset'){
+    if(x>=610&&x<=868&&y>=406&&y<=478){
+      game=new Game(null,save)
+      flash=0
+      game.message('Новая игра')
+      panel=false
+    }else if(x>=332&&x<=590&&y>=406&&y<=478)panel=false
+    return
+  }
+  if(panel==='catalog'){
+    if(x>1020&&y<112){panel=false;return}
+    const id=cards.findIndex(([u,v])=>x>=u&&x<u+351&&y>=v&&y<v+122)
+    if(id<0)return
+    if(!game.owned.includes(id)){selected=id;panel='buy';return}
+    game.select(id)
     panel=false
-  }else if(x>=332&&x<=590&&y>=406&&y<=478)panel=false
+    return
+  }
+  if(y<410||y>484)return
+  if(x>=325&&x<=575){panel=panel==='buy'?'catalog':false;return}
+  if(x<595||x>875)return
+  if(panel==='buy')game.select(selected)
+  else game.sell(selected)
+  panel=false
 }
 window.addEventListener('keydown',e=>{if(e.key==='Escape')panel=false})
 canvas.onpointerdown=e=>{
   if(pointer!==null||e.button!==0)return
   const p=point(e),{x,y}=p
   if(panel){panelClick(x,y);return}
-  if(x>650&&x<875&&y<72){panel=true;return}
-  if(x>=865&&x<=1183&&y>=485&&y<=570&&game.complete){
-    game.deliver()
-    return
-  }
+  if(x>650&&x<875&&y<72){panel='reset';return}
+  if(x>=865&&x<=1183&&y>=485&&y<=570&&game.complete){game.deliver();return}
   if(y>=605&&y<=682){
     for(const [key,left,w] of buttons)if(x>=left&&x<=left+w)game.upgrade(key)
     return
   }
+  if(x>=330&&x<=757&&y>=103&&y<158){panel='catalog';return}
+  if(x>=19&&x<=314&&y>=104&&y<184){game.reroll();return}
   if(x>330&&x<850&&y>160&&y<430){
     if(game.busy)game.strike()
     else game.pet()
     return
   }
   if(x>=15&&x<330&&y>=188&&y<578){
-    const object=Math.floor((y-188)/130)
-    if(game.busy||game.ready||game.complete||!game.needed(object)){
-      game.message(game.busy?'Коты ещё работают':game.ready?'Установи детали':game.complete?'Сдай заказ':'Не нужно для заказа')
-      return
-    }
-    drag={object}
-  }else if(x>=340&&x<845&&y>=430&&y<=578){
-    const bin=x<594?0:1
-    if(game.trays[bin]===null)return
+    const slot=Math.floor((y-188)/130)
+    if(game.busy){game.message('Коты ещё работают');return}
+    drag={slot,object:game.offer(slot).id}
+  }else{
+    const bin=slotAt(x,y)
+    if(!game.stock[bin])return
     drag={bin}
-  }else return
+  }
   canvas.setPointerCapture(e.pointerId)
   pointer=e.pointerId
   move(p)
@@ -87,13 +112,15 @@ canvas.onpointerup=e=>{
   const p=point(e)
   move(p)
   if(drag.object!==undefined){
-    if(overBench()&&p.y>=155&&p.y<584){game.remaining=0;game.start(drag.object)}
-    else game.message('Сначала на верстак к котам')
+    if(overBench()&&p.y>=155&&p.y<584){game.remaining=0;game.start(drag.slot)}
+    else if(p.x<320&&Math.abs(p.y-rows[drag.slot])<63){selected=drag.slot;panel='lot'}
+    else game.message('Перетащи лот на верстак')
   }else if(p.x>=850&&p.y>=112&&p.y<=578){
-    game.install(drag.bin)
-    game.remaining=0
-    flash=.45
-  }else game.message('Перенеси на чертёж справа')
+    if(game.install(drag.bin)){game.remaining=0;flash=.45}
+  }else if(slotAt(p.x,p.y)===drag.bin){
+    selected=drag.bin
+    panel='sell'
+  }
   cancel()
 }
 function cancel(){
@@ -262,15 +289,23 @@ function appliance(id,x,y,scale=1,damage=0){
   ctx.restore()
 }
 function yard(){
-  for(const [id,y] of rows.entries()){
-    const n=game.needed(id)
+  box(19,104,294,75,ink,14)
+  label('БАРАХОЛКА',36,126,18,gold,'left')
+  label('Осмотр: клик',36,155,16,white,'left')
+  box(178,118,122,48,'#365774',10)
+  label(game.refresh>0?'Ещё '+Math.ceil(game.refresh)+' с':'Обновить',239,143,18,mint)
+  for(const [slot,y] of rows.entries()){
+    const {id,grade,cost}=game.offer(slot)
+    const useful=[2*id,2*id+1,6+id].some(k=>game.needed(k))
     box(19,y-58,294,121,'#6d493c',15,4)
     box(19,y-58,294,112,gradient(y-58,112,'#fff0c9','#e7b775'),14,4)
-    dot(103,y+41,69,'#69372840',0,9)
-    if(drag?.object!==id)appliance(id,101,y,.81)
-    label(objects[id],237,y-15,18,ink)
-    box(184,y+5,106,31,n?ink:'#c8955e',14)
-    label(n?'К заказу':'Позже',237,y+21,16,n?mint:ink)
+    dot(96,y+38,66,'#69372840',0,9)
+    if(drag?.slot!==slot)appliance(id,95,y,.77)
+    label(objects[id],235,y-33,18,ink)
+    label(conditions[grade],235,y-8,16,'#7b4933')
+    box(175,y+9,120,34,ink,12)
+    label(cost?'$'+cost:'Даром',235,y+27,20,game.cash>=cost?mint:'#ff9c82')
+    if(useful){dot(36,y-39,11,ink);label('+',36,y-39,18,mint)}
   }
 }
 function worker(x,k){
@@ -336,18 +371,33 @@ function component(k,x,y,scale=1){
       }
       box(-19,-17,35,35,ink,3)
       paw(-2,0,gold)
+      break
+    case 6:
+      box(-44,-21,88,46,'#7896b3',8,4)
+      for(let i=-2;i<=2;i++)box(i*13-6,-29,12,45,'#b8d3d8',4,3)
+      box(-21,-5,42,30,red,4,3);paw(0,10,white)
+      break
+    case 7:
+      dot(0,0,37,'#3b566a',4)
+      for(let i=0;i<5;i++){ctx.rotate(tau/5);dot(17,0,15,mint,2,8)}
+      dot(0,0,9,gold,3)
+      break
+    case 8:
+      box(-33,-35,66,70,'#975c3d',9,4)
+      dot(0,0,27,'#50677f',5);dot(0,0,14,dark);dot(0,0,9,gold)
   }
   ctx.restore()
 }
 function crate(bin,x,y){
-  const k=game.trays[bin]
+  const p=game.stock[bin]
   local(x,y)
-  box(-105,-48,210,98,ink,12,4)
-  if(k!==null){
-    component(k,0,-16,.78)
-    box(-106,13,212,38,mint,8,4)
-    label(parts[k],0,33,20,ink)
-  }else label('Деталь '+(bin+1),0,1,18,'#91a9bc')
+  box(-58,-31,116,63,p?dark:'#314b62',9,2)
+  if(p){
+    component(p.k,-12,-9,p.k===0?.4:.46)
+    label('★'+(p.q+1),35,-12,16,colors[p.q])
+    label(parts[p.k],0,18,15,colors[p.q])
+    if(game.needed(p.k))dot(-46,-19,5,mint)
+  }else label('+',0,0,22,'#668299')
   ctx.restore()
 }
 function workshop(){
@@ -359,7 +409,7 @@ function workshop(){
     for(let y=200;y<333;y+=40)dot(x+8,y,4,ink)
   }
   box(339,162,507,43,ink,8)
-  const title=game.busy?'Разбираем!':game.ready?'Детали готовы':game.complete?'Сдай заказ справа':active?'Отпусти здесь':'Разборка'
+  const title=game.busy?'Разбираем!':active?'Отпусти здесь':'Разборка'
   label(title.toUpperCase(),593,185,22,active?mint:white)
   box(349,381,486,47,'#263e52',5)
   box(336,369,513,29,active?mint:'#dc9150',7,4)
@@ -374,32 +424,45 @@ function workshop(){
     ctx.setLineDash([9,6])
     box(531,251,122,110,active?'#55dfb8ae':'#fff9de98',14,3)
     ctx.setLineDash([])
-    label(game.complete?'Заказ':game.ready?'Сними':'Сюда',591,303,28,ink)
-    label(game.complete?'готов':game.ready?'детали':'технику',591,327,20,ink)
+    label('Сюда',591,303,28,ink)
+    label('технику',591,327,20,ink)
     label(game.buff?'МУР ×2   '+Math.ceil(game.buff)+' с':game.cooldown?'Отдых  '+Math.ceil(game.cooldown)+' с':'Погладь кота для бонуса ×2',592,415,17,white)
   }
-  for(const [i,x] of trays.entries()){
-    if(drag?.bin!==i)crate(i,x,500)
+  for(const [i,[x,y]] of slots.entries()){
+    if(drag?.bin!==i)crate(i,x,y)
   }
   if(game.busy){
     const d=game.elapsed/game.duration
-    for(let i=0;i<2;i++){
-      const t=clamp((d-.28-.25*i)*3,0,1)
-      if(t>0&&game.contents(game.machine)[i]!==null){
-        component(2*game.machine+i,592+(trays[i]-592)*t,318+166*t-80*Math.sin(t*Math.PI),.25+.53*t)
-      }
-    }
+    game.pending.forEach((p,i)=>{
+      const t=clamp((d-.22-.18*i)*3,0,1)
+      const [x,y]=slots[game.stock.length+i]
+      if(t>0)component(p.k,592+(x-592)*t,318+(y-318)*t-80*Math.sin(t*Math.PI),.3+.15*t)
+    })
   }
 }
 function blueprint(){
   const active=drag?.bin!==undefined
   box(863,118,320,453,active?mint:ink,19,4)
   box(870,125,306,439,ink,14)
-  label(game.complete?'ГОТОВО':'СБОРКА',1023,150,17,gold)
+  label((game.complete?'ГОТОВО':'СБОРКА')+'   •   $'+price(),1023,150,17,gold)
   label(game.task[0],1023,181,25,white)
   box(882,207,282,225,'#254963',9)
   for(let i=1;i<14;i++)line(882+i*20,208,882+i*20,431,'#ffffff12',1)
   for(let i=1;i<11;i++)line(883,207+i*20,1163,207+i*20,'#ffffff12',1)
+  if(game.plan>=9){
+    const layout=[[[5,-44,0],[8,43,0]],[[0,0,4],[1,0,39],[6,0,-31]],[[4,-42,4],[7,45,0]]][game.plan-9]
+    local(1023,316)
+    if(game.complete){
+      box(-100,-48,200,96,game.plan===9?'#dba365':'#479eaa',18,5)
+      for(const k of [-1,1])poly([k*93,-44,k*90,-76,k*55,-45],gold,4)
+    }
+    for(const [k,x,y] of layout){
+      ctx.globalAlpha=game.installed.includes(k)?1:active&&game.stock[drag.bin].k===k?.8:.25
+      component(k,x,y)
+    }
+    ctx.globalAlpha=1
+    ctx.restore()
+  }else{
   const wheels=game.required.includes(1), cool=game.required.includes(2), screen=game.required.includes(4)
   const layout=[[0,0,33],[1,3,68],[2,-40,0],[3,49,5],[4,-37,-60],[5,51,-58]]
   local(1023,316)
@@ -421,13 +484,13 @@ function blueprint(){
   for(const [k,x,y] of layout){
     if(!game.required.includes(k))continue
     const placed=game.installed.includes(k)
-    const hovered=active&&game.trays[drag.bin]===k
+    const hovered=active&&game.stock[drag.bin].k===k
     ctx.globalAlpha=placed?1:hovered?.78:.24
     component(k,x,y+yShift+(k>=4&&!cool&&wheels?58:0))
     ctx.globalAlpha=1
   }
   if(game.complete){
-    const model=game.order<9?game.order:3+(game.order-9)%6
+    const model=game.plan
     if(model===6){
       for(const k of [-1,1])poly([k*90,-47,k*88,-72,k*57,-47],gold,4)
       paw(4,18,gold)
@@ -445,21 +508,90 @@ function blueprint(){
     }
   }
   ctx.restore()
+  }
+  if(game.build.length){
+    const score=1+game.build.reduce((sum,p)=>sum+p.q,0)/game.build.length
+    box(982,209,82,25,dark,9)
+    label('★ '+score.toFixed(1),1023,222,16,colors[Math.round(score)-1])
+  }
   if(flash>0){
     for(let i=0;i<12;i++)dot(1023+Math.sin(i*tau/12)*(130-flash*100),320+Math.cos(i*tau/12)*(107-flash*100),flash*10,gold)
   }
   const missing=game.required.filter(k=>!game.installed.includes(k))
   if(game.complete){
-    label('Все детали установлены',1023,461,19,mint)
+    label('Качество  ★ '+(1+game.quality).toFixed(1)+' / 4',1023,461,19,mint)
     box(880,488,286,65,gold,13)
-    label('Сдать заказ   +$'+price(),1023,521,22,ink)
+    label('Продать   +$'+price(),1023,521,22,ink)
   }else{
     label(active?'Отпусти деталь здесь':'Нужны детали',1023,458,19,active?mint:gold)
     missing.forEach((k,i)=>{
       const x=954+i%2*139,y=489+Math.floor(i/2)*26
-      label(parts[k],x,y,17,game.trays.includes(k)?mint:white)
+      label(parts[k],x,y,17,game.stock.some(p=>p.k===k)?mint:white)
     })
   }
+}
+function overlay(){
+  if(panel==='reset'){resetPanel();return}
+  box(0,0,1200,720,'#08121ede')
+  if(panel==='lot'){
+    const {id,grade,cost}=game.offer(selected)
+    const [both,extra]=odds[grade]
+    box(255,105,690,475,ink,24)
+    label(objects[id]+'   •   '+conditions[grade],600,153,29,gold)
+    label('Хотя бы одна основная деталь   •   обе с шансом '+both+'%',600,211,20)
+    for(const [i,k] of [id*2,id*2+1,id+6].entries()){
+      const x=399+i*200
+      box(x-91,245,182,122,dark,12)
+      component(k,x,288,.8)
+      label(parts[k],x,345,19,i===2?gold:white)
+    }
+    label('Дополнительно: '+parts[id+6]+'   •   '+extra+'%',600,399,21,gold)
+    label('Чем лучше лот, тем чаще выпадают детали с 3–4 звёздами',600,436,17)
+    box(325,472,250,72,'#bdd3e1',14)
+    box(595,472,280,72,gold,14)
+    label('Назад',450,508,22,ink)
+    label(cost?'Купить за $'+cost:'Забрать даром',735,508,22,ink)
+    return
+  }
+  if(panel==='catalog'){
+    box(33,30,1134,660,ink,24)
+    label('ЧЕРТЕЖИ',58,74,30,white,'left')
+    label('Куплено '+game.owned.length+' / '+jobs.length+'    •    $'+game.cash,600,74,21,gold)
+    box(1020,48,122,49,'#42627c',12)
+    label('Закрыть',1081,73,19)
+    cards.forEach(([x,y],i)=>{
+      const [name,list,base]=jobs[i]
+      const have=game.owned.includes(i)
+      const available=list.filter(k=>game.installed.includes(k)||game.stock.some(p=>p.k===k)).length
+      box(x,y,351,122,i===game.plan?'#216962':'#304960',13)
+      label(name,x+14,y+24,20,white,'left')
+      label(available+'/'+list.length,x+332,y+24,18,available===list.length?mint:white,'right')
+      list.forEach((k,n)=>{
+        const pos=x+33+n*53
+        component(k,pos,y+59,k===0?.25:.41)
+        if(game.installed.includes(k)||game.stock.some(p=>p.k===k))line(pos-15,y+78,pos+15,y+78,mint,3)
+      })
+      label('От $'+(base+game.mill*20),x+14,y+101,17,white,'left')
+      label(i===game.plan?'Выбран':have?'Выбрать':'Купить $'+costs[i],x+333,y+101,18,have?mint:gold,'right')
+    })
+    label('При смене чертежа детали вернутся на склад. Зелёная линия — деталь уже есть.',600,660,19)
+    return
+  }
+  const buying=panel==='buy'
+  const p=game.stock[selected]
+  box(270,186,660,340,ink,23,4)
+  label(buying?jobs[selected][0]:parts[p.k],600,243,32,white)
+  if(buying){
+    label('Чертёж останется у тебя навсегда',600,304,22,gold)
+    label('Баланс  $'+game.cash,600,355,21,white)
+  }else{
+    label('Качество  ★'+(p.q+1)+'   •   '+grades[p.q],600,303,23,colors[p.q])
+    label('Для сборки перетащи деталь на чертёж',600,354,20)
+  }
+  box(325,410,250,74,'#c0d6e2',14)
+  label('Назад',450,447,22,ink)
+  box(595,410,280,74,gold,14)
+  label(buying?'Купить за $'+costs[selected]:'Продать за $'+salvage(p),735,447,22,ink)
 }
 function resetPanel(){
   box(0,0,1200,720,'#08121ecc')
@@ -490,27 +622,23 @@ function crane(){
   box(x-49,base-9,98,10,'#cde6ea',3,3)
 }
 function hud(){
-  const [title]=game.task
+  box(338,106,418,47,gold,13,3)
+  label('Чертежи    '+game.owned.length+' / '+jobs.length,548,131,23,ink)
   box(0,0,1200,72,ink)
   box(24,13,46,46,gold,14)
   paw(47,38,ink)
   label('SCRAP',87,38,32,white,'left',900)
   label('CATS',209,38,32,gold,'left',900)
-  label(['Дедушкина свалка','Медный порт','Технопарк'][game.stage],476,38,23,white)
+  label(game.generator?"Тунец +$25 каждые 5 с":["Дедушкина свалка",'Медный порт','Технопарк'][game.stage],476,38,23,white)
   box(651,10,223,52,'#3c5670',14)
   label('Начать заново',762,38,21,white)
   dot(970,36,21,gold,3);dot(970,36,15,'#ec9226');label('$',970,38,22,white)
   label(game.cash,1168,39,game.cash>=1e7?24:32,gold,'right')
-  box(19,102,294,81,ink,13)
-  label(game.order>=9?'ТУНЕЦ  +$25 / 5 С':'ЗАКАЗ   '+(game.order+1)+'/9',34,120,15,gold,'left')
-  label(title,34,146,19,white,'left')
-  label('+$'+price(),298,146,17,mint,'right')
-  for(let i=0;i<9;i++)box(35+i*29,164,24,6,i<game.order?gold:i===game.order?mint:'#40546c',3)
   box(0,588,1200,132,ink)
-  label(game.remaining>0?game.toast:'Детали на чертеже',30,627,24,game.remaining>0?gold:white,'left')
-  label(game.installed.length+' / '+game.required.length,548,627,24,mint,'right')
+  label(game.remaining>0?game.toast:'Склад  '+game.stock.length+' / '+limit+'    •    Нажми на деталь для продажи',25,623,18,game.remaining>0?gold:white,'left')
+
   box(30,650,518,11,dark,6)
-  if(game.installed.length)box(30,650,518*game.installed.length/game.required.length,11,mint,6)
+  if(game.stock.length)box(30,650,518*game.stock.length/limit,11,game.free<3?gold:mint,6)
   label(help(),30,690,18,'#bed3dc','left',600)
   for(const [key,x,w,name,desc] of buttons){
     const max=game[key]===5,ok=!max&&game.cash>=game.cost(key)
@@ -520,7 +648,7 @@ function hud(){
     label(max?'MAX':'$'+game.cost(key),x+w-17,631,21,ink,'right')
     label('Ур. '+game[key]+'   ·   '+desc,x+17,659,16,ink,'left',600)
   }
-  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.5.0',1172,701,16,'#bbcedb','right')
+  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.6.0',1172,701,16,'#bbcedb','right')
 }
 let last=performance.now()
 function frame(now){
@@ -537,7 +665,7 @@ function frame(now){
   blueprint()
   crane()
   hud()
-  if(panel)resetPanel()
+  if(panel)overlay()
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
