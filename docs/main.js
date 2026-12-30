@@ -1,8 +1,9 @@
-import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds} from './game.js?v=060'
-import {load,save,writable} from './save.js?v=060'
+import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds,tiers,unlockAt} from './game.js?v=070'
+import {load,save,writable} from './save.js?v=070'
 
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
-let game=new Game(await load(),save)
+const initial=await load()
+let game=new Game(initial,save)
 const ink='#192b40', dark='#0f1e30', gold='#ffca48', white='#fff8e5', mint='#61e1c3', red='#f55945'
 const tau=Math.PI*2
 let tip={x:793,y:161}, aim={...tip}, pointer=null, time=0, flash=0
@@ -27,12 +28,17 @@ function move(p){
   aim={x:clamp(p.x,60,1140),y:clamp(p.y,190,545)}
 }
 function overBench(){return aim.x>=330&&aim.x<850}
-let panel=false,selected=0
+let panel=initial?false:'start',selected=0,notice=''
 const colors=['#bfd1da',mint,'#d2a7ff',gold]
 const price=()=>game.price*(game.buff>0?2:1)
 const slots=Array.from({length:limit},(_,i)=>[407+i%4*123,465+Math.floor(i/4)*69])
 const slotAt=(x,y)=>slots.findIndex(([u,v])=>Math.abs(x-u)<61&&Math.abs(y-v)<34)
-const cards=jobs.map((_,i)=>[57+i%3*366,116+Math.floor(i/3)*132])
+const cards=tiers.flatMap((tier,row)=>tier.ids.map((id,col)=>({id,x:57+col*366,y:115+row*132})))
+const starterX=[250,600,950]
+function openCatalog(text=''){
+  notice=text
+  panel='catalog'
+}
 function help(){
   if(drag?.object!==undefined)return 'Отпусти на верстаке для покупки'
   if(drag)return 'Перетащи на чертёж для установки или замены'
@@ -43,6 +49,17 @@ function help(){
   return 'Нажми на лот для осмотра или тяни на верстак'
 }
 function panelClick(x,y){
+  if(panel==='start'){
+    const id=starterX.findIndex(u=>Math.abs(x-u)<163)
+    if(id<0||y<220||y>552)return
+    game.select(id)
+    // The first premium offer always supplies the selected starter parts.
+    game.market[0].id=id
+    game.diversify(2)
+    game.save()
+    panel=false
+    return
+  }
   if(panel==='lot'){
     if(y>=472&&y<=544){
       if(x>=325&&x<=575)panel=false
@@ -55,38 +72,49 @@ function panelClick(x,y){
       game=new Game(null,save)
       flash=0
       game.message('Новая игра')
-      panel=false
+      panel='start'
     }else if(x>=332&&x<=590&&y>=406&&y<=478)panel=false
     return
   }
   if(panel==='catalog'){
     if(x>1020&&y<112){panel=false;return}
-    const id=cards.findIndex(([u,v])=>x>=u&&x<u+351&&y>=v&&y<v+122)
-    if(id<0)return
+    const card=cards.find(c=>x>=c.x&&x<c.x+351&&y>=c.y&&y<c.y+122)
+    if(!card)return
+    const {id}=card
+    if(!game.unlocked(id)){
+      notice='До открытия группы осталось продаж: '+(unlockAt(id)-game.sales)+'. Подойдут любые изделия.'
+      return
+    }
     if(!game.owned.includes(id)){selected=id;panel='buy';return}
-    game.select(id)
-    panel=false
+    if(game.select(id))panel=false
+    else notice=game.toast
     return
   }
   if(y<410||y>484)return
   if(x>=325&&x<=575){panel=panel==='buy'?'catalog':false;return}
   if(x<595||x>875)return
-  if(panel==='buy')game.select(selected)
+  if(panel==='buy'){
+    if(!game.select(selected)){openCatalog(game.toast);return}
+  }
   else game.sell(selected)
   panel=false
 }
-window.addEventListener('keydown',e=>{if(e.key==='Escape')panel=false})
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel!=='start')panel=false})
 canvas.onpointerdown=e=>{
   if(pointer!==null||e.button!==0)return
   const p=point(e),{x,y}=p
   if(panel){panelClick(x,y);return}
   if(x>650&&x<875&&y<72){panel='reset';return}
-  if(x>=865&&x<=1183&&y>=485&&y<=570&&game.complete){game.deliver();return}
+  if(x>=865&&x<=1183&&y>=485&&y<=570&&game.complete){
+    const amount=game.deliver()
+    if(game.newlyAvailable.length)openCatalog('Продано за $'+amount+'! Новые чертежи доступны для покупки')
+    return
+  }
   if(y>=605&&y<=682){
     for(const [key,left,w] of buttons)if(x>=left&&x<=left+w)game.upgrade(key)
     return
   }
-  if(x>=330&&x<=757&&y>=103&&y<158){panel='catalog';return}
+  if(x>=330&&x<=757&&y>=103&&y<158){openCatalog();return}
   if(x>=19&&x<=314&&y>=104&&y<184){game.reroll();return}
   if(x>330&&x<850&&y>160&&y<430){
     if(game.busy)game.strike()
@@ -440,37 +468,33 @@ function workshop(){
     })
   }
 }
-function blueprint(){
-  const active=drag?.bin!==undefined
-  box(863,118,320,453,active?mint:ink,19,4)
-  box(870,125,306,439,ink,14)
-  label((game.complete?'ГОТОВО':'СБОРКА')+'   •   $'+price(),1023,150,17,gold)
-  label(game.task[0],1023,181,25,white)
-  box(882,207,282,225,'#254963',9)
-  for(let i=1;i<14;i++)line(882+i*20,208,882+i*20,431,'#ffffff12',1)
-  for(let i=1;i<11;i++)line(883,207+i*20,1163,207+i*20,'#ffffff12',1)
-  if(game.plan>=9){
-    const layout=[[[5,-44,0],[8,43,0]],[[0,0,4],[1,0,39],[6,0,-31]],[[4,-42,4],[7,45,0]]][game.plan-9]
-    local(1023,316)
-    if(game.complete){
-      box(-100,-48,200,96,game.plan===9?'#dba365':'#479eaa',18,5)
+function product(plan,installed,x0,y0,scale,active=false){
+  const required=jobs[plan][1]
+  const complete=required.every(k=>installed.includes(k))
+  if(plan>=9){
+    const layout=[[[5,-44,0],[8,43,0]],[[0,0,4],[1,0,39],[6,0,-31]],[[4,-42,4],[7,45,0]]][plan-9]
+    local(x0,y0)
+  ctx.scale(scale,scale)
+    if(complete){
+      box(-100,-48,200,96,plan===9?'#dba365':'#479eaa',18,5)
       for(const k of [-1,1])poly([k*93,-44,k*90,-76,k*55,-45],gold,4)
     }
     for(const [k,x,y] of layout){
-      ctx.globalAlpha=game.installed.includes(k)?1:active&&game.stock[drag.bin].k===k?.8:.25
+      ctx.globalAlpha=installed.includes(k)?1:active&&game.stock[drag.bin].k===k?.8:.25
       component(k,x,y)
     }
     ctx.globalAlpha=1
     ctx.restore()
   }else{
-  const wheels=game.required.includes(1), cool=game.required.includes(2), screen=game.required.includes(4)
+  const wheels=required.includes(1), cool=required.includes(2), screen=required.includes(4)
   const layout=[[0,0,33],[1,3,68],[2,-40,0],[3,49,5],[4,-37,-60],[5,51,-58]]
-  local(1023,316)
+  local(x0,y0)
+  ctx.scale(scale,scale)
   // Seat each pair on the same chassis, collapsing absent tiers.
   const yShift=wheels&&cool&&screen?0:wheels&&!cool&&!screen?-38:wheels?-12:screen&&cool?27:screen?60:0
-  const height=game.required.length===6?1:1.18
+  const height=required.length===6?1:1.18
   ctx.scale(height,height)
-  if(game.complete){
+  if(complete){
     if(cool||screen){
       const top=cool&&screen||screen&&!wheels?-99:-40
       const bottom=screen&&!cool&&!wheels?-19:44
@@ -482,15 +506,15 @@ function blueprint(){
     }
   }
   for(const [k,x,y] of layout){
-    if(!game.required.includes(k))continue
-    const placed=game.installed.includes(k)
+    if(!required.includes(k))continue
+    const placed=installed.includes(k)
     const hovered=active&&game.stock[drag.bin].k===k
     ctx.globalAlpha=placed?1:hovered?.78:.24
     component(k,x,y+yShift+(k>=4&&!cool&&wheels?58:0))
     ctx.globalAlpha=1
   }
-  if(game.complete){
-    const model=game.plan
+  if(complete){
+    const model=plan
     if(model===6){
       for(const k of [-1,1])poly([k*90,-47,k*88,-72,k*57,-47],gold,4)
       paw(4,18,gold)
@@ -509,6 +533,35 @@ function blueprint(){
   }
   ctx.restore()
   }
+}
+
+function starter(){
+  box(0,0,1200,720,'#08121ede')
+  box(48,91,1104,528,ink,25)
+  label('Что соберём первым?',600,144,36)
+  label('Три бесплатных чертежа. Переключаться между ними можно в любой момент.',600,191,21,mint)
+  starterX.forEach((x,id)=>{
+    const [title,list,base]=jobs[id]
+    box(x-162,220,324,332,'#304960',17)
+    label(title,x,256,25)
+    product(id,list,x,344,.91)
+    label(list.map(k=>parts[k]).join(' + '),x,426,18)
+    label(objects[id]+'  •  $32',x,461,17,mint)
+    box(x-144,485,288,50,gold,12)
+    label('Собрать  ·  от $'+base,x,511,20,ink)
+  })
+  label('Первый лот даст обе детали. Деньги спишутся только при покупке техники.',600,586,18)
+}
+function blueprint(){
+  const active=drag?.bin!==undefined
+  box(863,118,320,453,active?mint:ink,19,4)
+  box(870,125,306,439,ink,14)
+  label((game.complete?'ГОТОВО':'СБОРКА')+'   •   $'+price(),1023,150,17,gold)
+  label(game.task[0],1023,181,25,white)
+  box(882,207,282,225,'#254963',9)
+  for(let i=1;i<14;i++)line(882+i*20,208,882+i*20,431,'#ffffff12',1)
+  for(let i=1;i<11;i++)line(883,207+i*20,1163,207+i*20,'#ffffff12',1)
+  product(game.plan,game.installed,1023,316,1,active)
   if(game.build.length){
     const score=1+game.build.reduce((sum,p)=>sum+p.q,0)/game.build.length
     box(982,209,82,25,dark,9)
@@ -532,6 +585,7 @@ function blueprint(){
 }
 function overlay(){
   if(panel==='reset'){resetPanel();return}
+  if(panel==='start'){starter();return}
   box(0,0,1200,720,'#08121ede')
   if(panel==='lot'){
     const {id,grade,cost}=game.offer(selected)
@@ -556,14 +610,29 @@ function overlay(){
   if(panel==='catalog'){
     box(33,30,1134,660,ink,24)
     label('ЧЕРТЕЖИ',58,74,30,white,'left')
-    label('Куплено '+game.owned.length+' / '+jobs.length+'    •    $'+game.cash,600,74,21,gold)
+    label('Продажи: '+game.sales+'     •     Мои чертежи: '+game.owned.length+' / '+jobs.length+'     •     $'+game.cash,631,65,20,gold)
+    const goal=game.nextTier
+    label(goal?'Следующая группа: '+game.sales+' / '+goal.sales+' проданных изделий':'Все группы открыты',631,94,17,mint)
     box(1020,48,122,49,'#42627c',12)
     label('Закрыть',1081,73,19)
-    cards.forEach(([x,y],i)=>{
+    cards.forEach(({x,y,id:i})=>{
       const [name,list,base]=jobs[i]
+      if(!game.unlocked(i)){
+        box(x,y,351,122,dark,13)
+        label(name,x+17,y+28,20,'#b5c9da','left')
+        label('Продажи   '+game.sales+' / '+unlockAt(i),x+17,y+65,18,'#a1bcd3','left')
+        box(x+17,y+94,311,9,'#344960',5)
+        if(game.sales)box(x+17,y+94,311*game.sales/unlockAt(i),9,mint,5)
+        ctx.beginPath()
+        ctx.arc(x+310,y+38,10,Math.PI,2*Math.PI)
+        ctx.lineWidth=4;ctx.strokeStyle='#9bb3c6';ctx.stroke()
+        box(x+294,y+38,32,25,'#9bb3c6',5)
+        dot(x+310,y+50,4,dark)
+        return
+      }
       const have=game.owned.includes(i)
       const available=list.filter(k=>game.installed.includes(k)||game.stock.some(p=>p.k===k)).length
-      box(x,y,351,122,i===game.plan?'#216962':'#304960',13)
+      box(x,y,351,122,i===game.plan?'#216962':game.newlyAvailable.includes(i)?'#534937':'#304960',13)
       label(name,x+14,y+24,20,white,'left')
       label(available+'/'+list.length,x+332,y+24,18,available===list.length?mint:white,'right')
       list.forEach((k,n)=>{
@@ -574,7 +643,7 @@ function overlay(){
       label('От $'+(base+game.mill*20),x+14,y+101,17,white,'left')
       label(i===game.plan?'Выбран':have?'Выбрать':'Купить $'+costs[i],x+333,y+101,18,have?mint:gold,'right')
     })
-    label('При смене чертежа детали вернутся на склад. Зелёная линия — деталь уже есть.',600,660,19)
+    label(notice||'При смене чертежа детали вернутся на склад. Зелёная линия — деталь уже есть.',600,660,19,notice?gold:white)
     return
   }
   const buying=panel==='buy'
@@ -623,7 +692,12 @@ function crane(){
 }
 function hud(){
   box(338,106,418,47,gold,13,3)
-  label('Чертежи    '+game.owned.length+' / '+jobs.length,548,131,23,ink)
+  const goal=game.nextTier
+  label('Чертежи   '+game.owned.length+'/'+jobs.length,goal?442:548,131,21,ink)
+  if(goal){
+    box(546,113,200,33,ink,10)
+    label('Продажи   '+game.sales+' / '+goal.sales,646,131,17,mint)
+  }
   box(0,0,1200,72,ink)
   box(24,13,46,46,gold,14)
   paw(47,38,ink)
@@ -648,7 +722,7 @@ function hud(){
     label(max?'MAX':'$'+game.cost(key),x+w-17,631,21,ink,'right')
     label('Ур. '+game[key]+'   ·   '+desc,x+17,659,16,ink,'left',600)
   }
-  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.6.0',1172,701,16,'#bbcedb','right')
+  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.7.0',1172,701,16,'#bbcedb','right')
 }
 let last=performance.now()
 function frame(now){

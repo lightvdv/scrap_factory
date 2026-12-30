@@ -32,6 +32,7 @@ test('lots charge once, persist a fixed result, and can always be salvaged',()=>
 })
 test('warehouse overflow never destroys items or charges the player',()=>{
   const game=new Game()
+  game.sales=1
   game.stock=Array.from({length:limit},()=>({k:0,q:1}))
   assert.equal(game.start(0),false)
   assert.equal(game.cash,100)
@@ -69,6 +70,7 @@ test('all designs can be bought and built independently, generator pays',()=>{
   let saved
   const game=new Game(null,d=>saved=d)
   game.cash=10000
+  game.sales=6
   for(let i=jobs.length-1;i>=0;i--){
     const cash=game.cash
     assert.ok(game.select(i))
@@ -98,4 +100,43 @@ test('migrate old parts, progress, and upgrades, then reset',()=>{
   assert.equal(saved.cash,100)
   assert.deepEqual(saved.owned,[0,1,2])
   assert.equal(saved.stock.length,0)
+})
+
+test('sales unlock groups without forcing a purchase or changing the active plan',()=>{
+  let saved
+  const game=new Game(null,data=>saved=data)
+  game.cash=2000
+  assert.ok(game.select(2))
+  for(let n=0;n<=6;n++){
+    const before=game.cash
+    for(const [start,ids] of [[1,[3,4,5]],[3,[9,10,11]],[6,[6,7,8]]]){
+      for(const id of ids){
+        assert.equal(game.unlocked(id),n>=start)
+        if(n<start)assert.equal(game.select(id),false)
+      }
+    }
+    assert.equal(game.cash,before)
+    assert.equal(game.plan,2)
+    assert.deepEqual(game.owned,[0,1,2])
+    if(n===6)break
+    game.stock=game.required.map(k=>({k,q:0}))
+    game.install(0)
+    game.install(0)
+    game.deliver()
+    assert.equal(new Game(saved).sales,n+1)
+  }
+  assert.ok(game.select(8))
+  assert.equal(game.nextTier,undefined)
+})
+
+test('prior purchases stay available below the new sales thresholds',()=>{
+  let saved
+  const game=new Game(null,data=>saved=data)
+  game.owned.push(8)
+  game.save()
+  const loaded=new Game(saved)
+  assert.ok(loaded.select(8))
+  assert.equal(loaded.cash,100)
+  assert.equal(loaded.sales,0)
+  assert.equal(loaded.select(6),false)
 })

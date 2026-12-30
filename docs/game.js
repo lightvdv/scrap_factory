@@ -30,6 +30,14 @@ function legacy(a){
     a.trays.every((k,i)=>k===null||(part(k)&&k%2===i&&job(a.order)[1].includes(k)&&!a.installed.includes(k)))
 }
 
+// Keep blueprint IDs stable for existing saves, independent of catalog order.
+export const tiers=[
+  {sales:0,ids:[0,1,2]},
+  {sales:1,ids:[3,4,5]},
+  {sales:3,ids:[9,10,11]},
+  {sales:6,ids:[6,7,8]}
+]
+export const unlockAt=id=>tiers.find(t=>t.ids.includes(id))?.sales
 export const costs=[0,0,0,90,110,130,210,240,480,75,145,95]
 export const grades=['Б/у','Хорошая','Отличная','Редкая']
 export const conditions=['Износ','Стандарт','Премиум']
@@ -180,8 +188,18 @@ export class Game {
     this[key]++
     this.save()
   }
+  unlocked(id){
+    return this.owned.includes(id)||this.sales>=unlockAt(id)
+  }
+  get nextTier(){
+    return tiers.find(t=>t.ids.some(id=>!this.unlocked(id)))
+  }
+  get newlyAvailable(){
+    return tiers.find(t=>t.sales===this.sales)?.ids.filter(id=>!this.owned.includes(id))??[]
+  }
   select(id){
     if(!jobs[id])return false
+    if(!this.unlocked(id))return this.message('Нужно продаж: '+unlockAt(id))
     if(id===this.plan)return true
     const cost=this.owned.includes(id)?0:costs[id]
     if(this.cash<cost)return this.message('Не хватает $'+(cost-this.cash))
