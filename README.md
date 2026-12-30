@@ -12,6 +12,6 @@
 
 ## GitHub Pages
 
-В [Settings → Pages](https://github.com/lightvdv/scrap_factory/settings/pages) выберите Deploy from a branch → main → /docs → Save. После успешного развёртывания игра будет доступна на https://lightvdv.github.io/scrap_factory/.
+GitHub Pages публикует ветку main из корня. Стартовая страница открывает сборку в docs/. [Играть в Scrap Cats](https://lightvdv.github.io/scrap_factory/).
 
 Версия игры — 0.1.0.
