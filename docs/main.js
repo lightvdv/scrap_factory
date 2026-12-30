@@ -1,12 +1,12 @@
-import {Game,parts,objects,routes,duration} from './game.js?v=040'
-import {load,save,writable} from './save.js?v=040'
+import {Game,parts,objects} from './game.js?v=050'
+import {load,save,writable} from './save.js?v=050'
 
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
-const game=new Game(await load(),save)
+let game=new Game(await load(),save)
 const ink='#192b40', dark='#0f1e30', gold='#ffca48', white='#fff8e5', mint='#61e1c3', red='#f55945'
 const tau=Math.PI*2
-let tip={x:793,y:161}, aim={...tip}, pointer=null, time=0, flash=0, payout=0
-const buttons=[['mill',582,274,'Станки','+2 за предмет'],['level',870,305,'Магнит','+1 в каждый ящик']]
+let tip={x:793,y:161}, aim={...tip}, pointer=null, time=0, flash=0
+const buttons=[['mill',582,274,'Качество','+20 за заказ'],['level',870,305,'Инструменты','быстрее разборка']]
 function resize(){
   const scale=Math.min(2,Math.max(1,canvas.clientWidth*devicePixelRatio/1200))
   canvas.width=Math.round(scale*1200)
@@ -20,24 +20,42 @@ function point(e){
   const r=canvas.getBoundingClientRect()
   return {x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*720/r.height}
 }
-let drag=null, lastRoute=0
+let drag=null
 const rows=[250,380,510], trays=[475,712]
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
 function move(p){
   aim={x:clamp(p.x,60,1140),y:clamp(p.y,190,545)}
 }
 function overBench(){return aim.x>=330&&aim.x<850}
-function destination(){return aim.x>=850?(aim.y<370?0:1):-1}
+let panel=false
+const price=()=>game.price*(game.buff>0?2:1)
 function help(){
   if(drag?.object!==undefined)return 'Отпусти технику на верстаке между котами'
-  if(drag)return 'Перенеси ящик в цех «'+routes[drag.bin]+'»'
+  if(drag)return 'Поставь деталь на чертёж справа'
+  if(game.complete)return 'Готово! Нажми «Сдать заказ» справа'
   if(game.busy)return 'Нажимай на технику, чтобы помочь котам'
-  if(game.ready)return 'Тяни ящики вправо к станкам того же цвета'
-  return 'Перетащи технику со свалки на верстак'
+  if(game.ready)return 'Перетащи детали на чертёж справа'
+  return 'На верстак: '+objects.filter((_,i)=>game.needed(i)).join(', ')
 }
+function panelClick(x,y){
+  if(x>=610&&x<=868&&y>=406&&y<=478){
+    game=new Game(null,save)
+    game.save()
+    flash=0
+    game.message('Новая игра')
+    panel=false
+  }else if(x>=332&&x<=590&&y>=406&&y<=478)panel=false
+}
+window.addEventListener('keydown',e=>{if(e.key==='Escape')panel=false})
 canvas.onpointerdown=e=>{
   if(pointer!==null||e.button!==0)return
   const p=point(e),{x,y}=p
+  if(panel){panelClick(x,y);return}
+  if(x>650&&x<875&&y<72){panel=true;return}
+  if(x>=865&&x<=1183&&y>=485&&y<=570&&game.complete){
+    game.deliver()
+    return
+  }
   if(y>=605&&y<=682){
     for(const [key,left,w] of buttons)if(x>=left&&x<=left+w)game.upgrade(key)
     return
@@ -48,14 +66,15 @@ canvas.onpointerdown=e=>{
     return
   }
   if(x>=15&&x<330&&y>=188&&y<578){
-    if(game.busy||game.ready){
-      game.message(game.busy?'Коты ещё работают':'Сначала убери ящики')
+    const object=Math.floor((y-188)/130)
+    if(game.busy||game.ready||game.complete||!game.needed(object)){
+      game.message(game.busy?'Коты ещё работают':game.ready?'Установи детали':game.complete?'Сдай заказ':'Не нужно для заказа')
       return
     }
-    drag={object:Math.floor((y-188)/130)}
+    drag={object}
   }else if(x>=340&&x<845&&y>=430&&y<=578){
     const bin=x<594?0:1
-    if(!game.bins[bin].length)return
+    if(game.trays[bin]===null)return
     drag={bin}
   }else return
   canvas.setPointerCapture(e.pointerId)
@@ -65,15 +84,16 @@ canvas.onpointerdown=e=>{
 canvas.onpointermove=e=>{if(pointer===e.pointerId)move(point(e))}
 canvas.onpointerup=e=>{
   if(pointer!==e.pointerId)return
-  move(point(e))
+  const p=point(e)
+  move(p)
   if(drag.object!==undefined){
-    if(overBench()){game.remaining=0;game.start(drag.object)}
+    if(overBench()&&p.y>=155&&p.y<584){game.remaining=0;game.start(drag.object)}
     else game.message('Сначала на верстак к котам')
-  }else{
-    const sum=game.process(drag.bin,destination())
-    if(sum){lastRoute=drag.bin;flash=1;payout=sum}
-    else game.message('Нужна '+routes[drag.bin].toLowerCase())
-  }
+  }else if(p.x>=850&&p.y>=112&&p.y<=578){
+    game.install(drag.bin)
+    game.remaining=0
+    flash=.45
+  }else game.message('Перенеси на чертёж справа')
   cancel()
 }
 function cancel(){
@@ -114,51 +134,10 @@ function gradient(y,h,a,b){
   g.addColorStop(0,a);g.addColorStop(1,b);return g
 }
 function local(x,y,r=0){ctx.save();ctx.translate(x,y);ctx.rotate(r)}
-function gear(x,y,r){
-  local(x,y,r)
-  for(let i=0;i<8;i++){
-    ctx.rotate(tau/8);box(-6,-25,12,15,'#97b2c7',2,3)
-  }
-  dot(0,0,18,'#afc8d7',3)
-  dot(0,0,12,'#7590a6')
-  dot(0,0,7,ink)
-  ctx.restore()
-}
 function fish(x,y,c){
   dot(x-2,y,10,c,0,6)
   poly([x+3,y,x+13,y-7,x+13,y+7],c)
   dot(x-7,y,1.5,ink)
-}
-function scrap(s){
-  const {x,y,kind}=s
-  local(x,y,s.r)
-  switch(kind){
-    case 0:gear(0,0,0);break
-    case 1:
-      box(-9,-14,18,37,'#93afc3',4,3)
-      for(let i=-5;i<20;i+=6)line(-7,i+3,7,i,ink,2)
-      box(-18,-21,36,14,'#cadde7',4,3)
-      line(-12,-17,7,-17,white,2);break
-    case 2:
-      box(-16,-19,32,38,red,3,3)
-      box(-14,-10,28,20,white)
-      fish(0,0,red)
-      for(const i of [-22,16])box(-18,i,36,7,'#c8d6d6',3,3)
-      break
-    case 3:
-      box(-9,-25,18,9,ink,2)
-      box(-16,-19,32,42,'#259a93',5,3)
-      box(-14,-17,28,9,gold,3)
-      poly([1,-5,-8,8,-1,8,-4,19,9,3,2,3],white);break
-    case 4:
-      box(-18,-23,36,46,ink,5)
-      for(let i=-17;i<17;i+=7)box(-15,i,30,7,'#f6803f',3,1.5)
-      line(-7,-13,-7,13,'#ffd8a4',3);break
-    case 5:
-      for(let i=-12;i<=12;i+=8){line(i,-25,i,25,ink,5);line(-25,i,25,i,ink,5)}
-      box(-19,-19,38,38,'#9863bc',5,3);box(-10,-10,20,20,gold,3,2)
-  }
-  ctx.restore()
 }
 function landscape(){
   const stage=game.stage
@@ -276,7 +255,7 @@ function appliance(id,x,y,scale=1,damage=0){
     if(damage<.55){
       poly([-39,-22,-20,-22,-48,30,-58,21],'#ffffff40')
       line(8,-20,-9,3,ink);line(-9,3,7,6,ink);line(7,6,-4,28,ink)
-    }else gear(-15,8,time)
+    }else component(5,-15,8,.8)
     for(const j of [-12,10])dot(49,j,8,gold,3)
     for(let i=0;i<3;i++)line(40,24+i*5,58,24+i*5,ink,2)
   }
@@ -284,14 +263,14 @@ function appliance(id,x,y,scale=1,damage=0){
 }
 function yard(){
   for(const [id,y] of rows.entries()){
-    const n=game.contents(id).flat().filter(k=>k===game.task[1]).length
+    const n=game.needed(id)
     box(19,y-58,294,121,'#6d493c',15,4)
     box(19,y-58,294,112,gradient(y-58,112,'#fff0c9','#e7b775'),14,4)
     dot(103,y+41,69,'#69372840',0,9)
     if(drag?.object!==id)appliance(id,101,y,.81)
     label(objects[id],237,y-15,18,ink)
     box(184,y+5,106,31,n?ink:'#c8955e',14)
-    label(n?'В заказ ×'+n:'Взять',237,y+21,16,n?mint:ink)
+    label(n?'К заказу':'Позже',237,y+21,16,n?mint:ink)
   }
 }
 function worker(x,k){
@@ -317,22 +296,58 @@ function worker(x,k){
     }
   }
 }
-function crate(bin,x,y){
-  const color=bin?gold:mint, items=game.bins[bin]
+function component(k,x,y,scale=1){
   local(x,y)
-  box(-105,-48,210,93,ink,12,4)
-  if(items.length){
-    items.forEach((kind,i)=>{
-      local((i-(items.length-1)/2)*Math.min(44,164/(items.length-1)),i%2?-18:-12,(i%2-.5)*.38)
-      ctx.scale(.85,.85)
-      scrap({kind,x:0,y:0,r:0})
-      ctx.restore()
-    })
-    box(-108,0,216,45,color,8,4)
-    label(routes[bin]+'  ×'+items.length,0,23,20,ink)
-  }else{
-    label(routes[bin],0,1,20,'#91a9bc')
+  ctx.scale(scale,scale)
+  switch(k){
+    case 0:
+      poly([-90,-22,-68,-22,-51,4,72,4,85,19,-75,19],red,5)
+      box(-79,15,167,12,'#8dacbb',4,4)
+      for(let i=0;i<4;i++)dot(-52+i*37,12,3,ink)
+      break
+    case 1:
+      for(const dx of [-49,49]){
+        dot(dx,0,25,ink);dot(dx,0,17,'#abc3ce',3);dot(dx,0,8,'#587085',3)
+        for(let j=0;j<4;j++)dot(dx+Math.sin(j*1.57)*12,Math.cos(j*1.57)*12,2,white)
+      }
+      break
+    case 2:
+      box(-45,-34,90,68,'#34465d',7,4)
+      for(let j=-2;j<=2;j++)box(-37,j*12-4,74,9,'#ef9350',4,2)
+      line(-34,-24,-34,24,'#ffbd72',4)
+      break
+    case 3:
+      box(-36,16,72,13,'#7694ae',3,3)
+      box(-31,-26,62,47,gradient(-26,47,'#7496aa','#254661'),16,4)
+      box(-39,-10,14,24,gold,4,3)
+      line(27,-9,39,-9,'#eb8e57',6);line(39,-9,39,-30,'#eb8e57',6)
+      dot(0,-1,10,mint,3)
+      break
+    case 4:
+      box(-46,-33,92,66,'#50637c',9,4)
+      box(-38,-26,76,50,gradient(-24,48,'#75e7da','#26989d'),8,3)
+      fish(0,-1,white)
+      break
+    case 5:
+      box(-38,-28,76,56,'#298760',5,4)
+      for(let j=-2;j<=2;j++){
+        line(-32,j*9,33,j*9,mint,2)
+        dot(28,j*9,3,gold)
+      }
+      box(-19,-17,35,35,ink,3)
+      paw(-2,0,gold)
   }
+  ctx.restore()
+}
+function crate(bin,x,y){
+  const k=game.trays[bin]
+  local(x,y)
+  box(-105,-48,210,98,ink,12,4)
+  if(k!==null){
+    component(k,0,-16,.78)
+    box(-106,13,212,38,mint,8,4)
+    label(parts[k],0,33,20,ink)
+  }else label('Деталь '+(bin+1),0,1,18,'#91a9bc')
   ctx.restore()
 }
 function workshop(){
@@ -344,14 +359,14 @@ function workshop(){
     for(let y=200;y<333;y+=40)dot(x+8,y,4,ink)
   }
   box(339,162,507,43,ink,8)
-  const title=game.busy?'Разбираем!':game.ready?'Ящики готовы':active?'Отпусти здесь':'Разборка'
+  const title=game.busy?'Разбираем!':game.ready?'Детали готовы':game.complete?'Сдай заказ справа':active?'Отпусти здесь':'Разборка'
   label(title.toUpperCase(),593,185,22,active?mint:white)
   box(349,381,486,47,'#263e52',5)
   box(336,369,513,29,active?mint:'#dc9150',7,4)
   for(let i=0;i<16;i++)line(351+i*31,377,344+i*31,390,ink,6)
   worker(428,1);worker(755,-1)
   if(game.busy){
-    const d=game.elapsed/duration
+    const d=game.elapsed/game.duration
     appliance(game.machine,592+Math.sin(52*time)*3,318+Math.cos(time*32)*3,1-.26*d,d)
     box(378,408,427,10,dark,5)
     box(378,408,427*d,10,mint,5)
@@ -359,45 +374,103 @@ function workshop(){
     ctx.setLineDash([9,6])
     box(531,251,122,110,active?'#55dfb8ae':'#fff9de98',14,3)
     ctx.setLineDash([])
-    label(game.ready?'Готово!':'Сюда',591,303,28,ink)
-    if(!game.ready)label('технику',591,327,20,ink)
+    label(game.complete?'Заказ':game.ready?'Сними':'Сюда',591,303,28,ink)
+    label(game.complete?'готов':game.ready?'детали':'технику',591,327,20,ink)
     label(game.buff?'МУР ×2   '+Math.ceil(game.buff)+' с':game.cooldown?'Отдых  '+Math.ceil(game.cooldown)+' с':'Погладь кота для бонуса ×2',592,415,17,white)
   }
   for(const [i,x] of trays.entries()){
     if(drag?.bin!==i)crate(i,x,500)
   }
-}
-function machines(){
-  for(let i=0;i<2;i++){
-    const y=i?474:260,color=i?gold:mint
-    const selected=drag?.bin===i
-    const effect=lastRoute===i?flash:0
-    local(1024,y)
-    if(selected)box(-158,-106,316,212,destination()===i?white:color,24)
-    box(-148,-92,296,189,i?'#88433a':'#135467',16,5)
-    box(-148,-97,296,178,i?'#ca5842':'#258f97',16,5)
-    box(-146,-96,292,48,color,12,4)
-    label(selected&&destination()===i?'ОТПУСТИ!':routes[i].toUpperCase(),0,-70,23,ink)
-    box(-127,-35,254,91,dark,14,5)
-    if(!i){
-      for(let j=0;j<4;j++)gear(-88+j*59,10,(time-effect*6)*(j%2?1:-1))
-    }else{
-      box(-122,-30,244,82,gradient(-30,83,'#481e31','#ff5723'),9)
-      for(let j=0;j<10;j++){
-        const u=-108+j*24,h=21+27*Math.abs(Math.sin(time*4+j*3.8))+effect*21
-        poly([u-13,49,u-9,43-h*.6,u+6*Math.sin(j+time*3),43-h,u+13,49],'#ff9a27')
-        dot(u,42,13,'#ffed71',0,10+Math.sin(j+time*7)*5)
+  if(game.busy){
+    const d=game.elapsed/game.duration
+    for(let i=0;i<2;i++){
+      const t=clamp((d-.28-.25*i)*3,0,1)
+      if(t>0&&game.contents(game.machine)[i]!==null){
+        component(2*game.machine+i,592+(trays[i]-592)*t,318+166*t-80*Math.sin(t*Math.PI),.25+.53*t)
       }
-      line(-111,46,112,46,'#ffdd54',10)
     }
-    for(let j=0;j<8;j++)box(j*23-85,63,15,8,ink,3)
-    if(effect){
-      box(-74,-21,148,62,ink,14)
-      label('+$'+payout,0,10,32,gold)
-      for(let j=0;j<18;j++)dot(Math.sin(j*17)*(1-effect)*150,-(1-effect)*(83+j*6),5*effect,gold)
-    }
-    ctx.restore()
   }
+}
+function blueprint(){
+  const active=drag?.bin!==undefined
+  box(863,118,320,453,active?mint:ink,19,4)
+  box(870,125,306,439,ink,14)
+  label(game.complete?'ГОТОВО':'СБОРКА',1023,150,17,gold)
+  label(game.task[0],1023,181,25,white)
+  box(882,207,282,225,'#254963',9)
+  for(let i=1;i<14;i++)line(882+i*20,208,882+i*20,431,'#ffffff12',1)
+  for(let i=1;i<11;i++)line(883,207+i*20,1163,207+i*20,'#ffffff12',1)
+  const wheels=game.required.includes(1), cool=game.required.includes(2), screen=game.required.includes(4)
+  const layout=[[0,0,33],[1,3,68],[2,-40,0],[3,49,5],[4,-37,-60],[5,51,-58]]
+  local(1023,316)
+  // Seat each pair on the same chassis, collapsing absent tiers.
+  const yShift=wheels&&cool&&screen?0:wheels&&!cool&&!screen?-38:wheels?-12:screen&&cool?27:screen?60:0
+  const height=game.required.length===6?1:1.18
+  ctx.scale(height,height)
+  if(game.complete){
+    if(cool||screen){
+      const top=cool&&screen||screen&&!wheels?-99:-40
+      const bottom=screen&&!cool&&!wheels?-19:44
+      box(-94,top+yShift,192,bottom-top,'#a1c2cf',10,5)
+      if(!wheels)box(-85,bottom+yShift,175,12,ink,4)
+    }else{
+      box(-46,-6+yShift,110,41,'#c78c54',5,4)
+      fish(7,14+yShift,white)
+    }
+  }
+  for(const [k,x,y] of layout){
+    if(!game.required.includes(k))continue
+    const placed=game.installed.includes(k)
+    const hovered=active&&game.trays[drag.bin]===k
+    ctx.globalAlpha=placed?1:hovered?.78:.24
+    component(k,x,y+yShift+(k>=4&&!cool&&wheels?58:0))
+    ctx.globalAlpha=1
+  }
+  if(game.complete){
+    const model=game.order<9?game.order:3+(game.order-9)%6
+    if(model===6){
+      for(const k of [-1,1])poly([k*90,-47,k*88,-72,k*57,-47],gold,4)
+      paw(4,18,gold)
+    }
+    if(model===7){
+      for(let i=0;i<3;i++)box(-33+i*24,74,21,18,'#b2faff',5,2)
+    }
+    if(model===8){
+      box(-29,-15,58,32,red,8,3)
+      fish(0,1,white)
+    }
+    if(model===2){
+      line(62,16,80,-21,ink,5)
+      dot(80,-21,6,red,2)
+    }
+  }
+  ctx.restore()
+  if(flash>0){
+    for(let i=0;i<12;i++)dot(1023+Math.sin(i*tau/12)*(130-flash*100),320+Math.cos(i*tau/12)*(107-flash*100),flash*10,gold)
+  }
+  const missing=game.required.filter(k=>!game.installed.includes(k))
+  if(game.complete){
+    label('Все детали установлены',1023,461,19,mint)
+    box(880,488,286,65,gold,13)
+    label('Сдать заказ   +$'+price(),1023,521,22,ink)
+  }else{
+    label(active?'Отпусти деталь здесь':'Нужны детали',1023,458,19,active?mint:gold)
+    missing.forEach((k,i)=>{
+      const x=954+i%2*139,y=489+Math.floor(i/2)*26
+      label(parts[k],x,y,17,game.trays.includes(k)?mint:white)
+    })
+  }
+}
+function resetPanel(){
+  box(0,0,1200,720,'#08121ecc')
+  box(290,212,620,300,ink,22,4)
+  label('Начать заново?',600,268,34,gold)
+  label('Сбросятся деньги, улучшения, детали',600,328,23)
+  label('и все заказы в этом браузере.',600,361,23)
+  box(332,406,258,72,'#c0d6e2',14)
+  label('Отмена',461,442,24,ink)
+  box(610,406,258,72,red,14)
+  label('Сбросить игру',739,442,24,white)
 }
 function crane(){
   const {x,y}=tip
@@ -417,28 +490,28 @@ function crane(){
   box(x-49,base-9,98,10,'#cde6ea',3,3)
 }
 function hud(){
-  const [title,type,goal,bonus]=game.task
+  const [title]=game.task
   box(0,0,1200,72,ink)
   box(24,13,46,46,gold,14)
   paw(47,38,ink)
   label('SCRAP',87,38,32,white,'left',900)
   label('CATS',209,38,32,gold,'left',900)
   label(['Дедушкина свалка','Медный порт','Технопарк'][game.stage],476,38,23,white)
-  box(651,14,223,44,dark,22)
-  label('ЯЩИК   × '+game.capacity,762,38,23,mint)
+  box(651,10,223,52,'#3c5670',14)
+  label('Начать заново',762,38,21,white)
   dot(970,36,21,gold,3);dot(970,36,15,'#ec9226');label('$',970,38,22,white)
   label(game.cash,1168,39,game.cash>=1e7?24:32,gold,'right')
   box(19,102,294,81,ink,13)
-  label(game.order>=9?'ТУНЕЦ  +$25 / 5 С':'ГЕНЕРАТОР ТУНЦА   '+(game.order+1)+'/9',34,120,15,gold,'left')
+  label(game.order>=9?'ТУНЕЦ  +$25 / 5 С':'ЗАКАЗ   '+(game.order+1)+'/9',34,120,15,gold,'left')
   label(title,34,146,19,white,'left')
-  label('+$'+bonus,298,146,17,mint,'right')
+  label('+$'+price(),298,146,17,mint,'right')
   for(let i=0;i<9;i++)box(35+i*29,164,24,6,i<game.order?gold:i===game.order?mint:'#40546c',3)
   box(0,588,1200,132,ink)
-  label(game.remaining>0?game.toast:type<0?'Любой лом':parts[type],30,627,25,game.remaining>0?gold:white,'left')
-  label(game.progress+' / '+goal,548,627,24,mint,'right')
+  label(game.remaining>0?game.toast:'Детали на чертеже',30,627,24,game.remaining>0?gold:white,'left')
+  label(game.installed.length+' / '+game.required.length,548,627,24,mint,'right')
   box(30,650,518,11,dark,6)
-  if(game.progress)box(30,650,518*game.progress/goal,11,mint,6)
-  label(help(),30,690,19,'#bed3dc','left',600)
+  if(game.installed.length)box(30,650,518*game.installed.length/game.required.length,11,mint,6)
+  label(help(),30,690,18,'#bed3dc','left',600)
   for(const [key,x,w,name,desc] of buttons){
     const max=game[key]===5,ok=!max&&game.cash>=game.cost(key)
     box(x,610,w,75,ok?'#c77a28':'#40546c',15)
@@ -447,23 +520,24 @@ function hud(){
     label(max?'MAX':'$'+game.cost(key),x+w-17,631,21,ink,'right')
     label('Ур. '+game[key]+'   ·   '+desc,x+17,659,16,ink,'left',600)
   }
-  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.4.0',1172,701,16,'#bbcedb','right')
+  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.5.0',1172,701,16,'#bbcedb','right')
 }
 let last=performance.now()
 function frame(now){
   const dt=Math.max(0,Math.min(.1,(now-last)/1000))
   last=now; time+=dt
   flash=Math.max(0,flash-dt)
-  game.tick(dt)
+  if(!panel)game.tick(dt)
   const follow=1-Math.exp(-40*dt)
   tip.x+=(aim.x-tip.x)*follow
   tip.y+=(aim.y-tip.y)*follow
   landscape()
   yard()
   workshop()
-  machines()
+  blueprint()
   crane()
   hud()
+  if(panel)resetPanel()
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)

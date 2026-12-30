@@ -1,57 +1,63 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {Game,valid,duration} from '../docs/game.js'
+import {Game,valid} from '../docs/game.js'
 
-test('all orders, repeating contract and generator via the workshop',()=>{
+test('distinct salvage, installation and delivery of all products',()=>{
   let saved
   const game=new Game(null,data=>saved=data)
-  for(let n=0;n<100&&game.order<10;n++){
-    const kind=game.task[1]
-    const count=id=>game.contents(id).flat().filter(k=>k===kind).length
-    const best=[0,1,2].sort((a,b)=>count(b)-count(a))[0]
-    if(kind>=0)assert.ok(count(best)>0)
-    assert.ok(game.start(best))
-    game.tick(duration)
-    for(let i=0;i<2;i++){
-      assert.ok(game.process(i,i)>0)
+  for(let order=0;order<10;order++){
+    const initial=game.cash
+    assert.equal(game.deliver(),0)
+    for(const id of [0,1,2]){
+      if(!game.needed(id)){
+        assert.equal(game.start(id),false)
+        continue
+      }
+      assert.ok(game.start(id))
       assert.ok(valid(saved))
+      assert.equal(game.start(id),false)
+      game.tick(game.duration)
+      assert.deepEqual(game.trays,[id*2,id*2+1])
+      assert.ok(game.install(0))
+      assert.equal(game.install(0),false)
+      assert.ok(valid(saved))
+      assert.deepEqual(new Game(saved).installed,game.installed)
+      assert.ok(game.install(1))
     }
+    assert.ok(game.complete)
+    assert.equal(game.cash,initial)
+    const price=game.price
+    assert.equal(game.deliver(),price)
+    assert.equal(game.cash,initial+price)
+    assert.equal(game.order,order+1)
+    assert.ok(valid(saved))
   }
-  assert.equal(game.order,10)
-  const resumed=new Game(saved)
-  resumed.tick(5)
-  assert.equal(resumed.cash,game.cash+25)
+  const balance=game.cash
+  game.tick(5)
+  assert.equal(game.cash,balance+25)
+  assert.equal(game.cash,saved.cash)
+  assert.ok(game.timer<5)
 })
 
-test('old saves, upgrades, manual hits, wrong drop, pet and partial delivery',()=>{
+test('old credit, upgrades, pet, reset and saved trays',()=>{
   let saved
-  const game=new Game([100,0,0,0,0],data=>saved=data)
+  const write=data=>saved=data
+  const game=new Game([100,0,0,0,4,null,[[],[]]],write)
+  assert.deepEqual(game.installed,[0])
   game.upgrade('mill')
   game.upgrade('level')
-  assert.equal(game.capacity,5)
   assert.equal(game.cash,25)
-  assert.equal(game.process(0,0),0)
+  assert.ok(game.duration<2.4)
   game.start(0)
-  assert.equal(new Game(saved).machine,0)
-  assert.equal(game.start(1),false)
-  game.tick(duration-.3)
-  assert.equal(game.ready,false)
+  game.tick(game.duration-.3)
   game.strike()
   game.tick(.01)
-  assert.equal(game.ready,true)
-  assert.equal(game.process(1,0),0)
-  assert.equal(game.start(2),false)
+  assert.deepEqual(new Game(saved).trays,[null,1])
+  game.install(1)
   game.pet()
-  assert.equal(game.process(0,0),(2*4+5+2*5)*2)
-  const resumed=new Game(saved)
-  assert.equal(resumed.process(0,0),0)
-  assert.equal(resumed.bins[1].length,5)
-  assert.ok(resumed.process(1,1)>0)
-  assert.ok(resumed.start(1))
-  game.tick(12)
-  game.pet()
-  assert.equal(game.buff,0)
-  game.tick(33)
-  game.pet()
-  assert.equal(game.buff,12)
+  assert.equal(game.deliver(),170)
+  new Game(null,write).save()
+  assert.ok(valid(saved))
+  assert.equal(saved.cash+saved.level+saved.mill+saved.order,0)
+  assert.deepEqual(saved.installed,[])
 })

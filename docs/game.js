@@ -1,116 +1,132 @@
-export const parts = ['Шестерни','Болты','Банки','Батарейки','Медные катушки','Микросхемы']
-const values = [2,3,4,5,9,14]
-const orders = [
-  ['Каркас',-1,8,25], ['Редуктор',0,5,45], ['Крепления',1,7,60],
-  ['Проводка',4,6,80], ['Питание',3,8,95], ['Консервы',2,10,120],
-  ['Процессор',5,8,140], ['Катушки',4,10,180], ['Генератор тунца',-1,60,300]
-]
-const job = n => orders[n] || ['Заказ Барона',(n-9)%6,12,200]
-export const valid = a => Array.isArray(a) && (a.length===5||(
-    a.length===7 && [null,0,1,2].includes(a[5]) &&
-    Array.isArray(a[6]) && a[6].length===2 && a[6].every(bin=>
-      Array.isArray(bin) && (bin.length===0 || (a[5]===null && bin.length>=4 && bin.length<=9)) &&
-      bin.every(k=>Number.isInteger(k)&&k>=0&&k<parts.length))
-  )) &&
-  a.slice(0,5).every(v=>Number.isSafeInteger(v)&&v>=0) && a[1]<=5 && a[2]<=5 && a[4]<job(a[3])[2]
-
 export const objects=['Автомобиль','Холодильник','Телевизор']
-export const routes=['Дробилка','Плавильня']
-export const duration=2.4
-
-// Each appliance yields a box of mechanisms and a box of metal.
-const recipes=[
-  [[0,0,0,3],[1,1,1,2]],
-  [[3,3,0,3],[2,2,2,1]],
-  [[3,0,3,0],[1,1,2,2]]
+export const parts=['Рама','Колёса','Радиатор','Компрессор','Экран','Плата']
+// Parts are installed once each. The drawing updates after every installation.
+const jobs=[
+  ['Тележка',[0,1],65],
+  ['Охладитель',[2,3],80],
+  ['Эхолот',[4,5],95],
+  ['Холодный фургон',[0,1,2,3],160],
+  ['Робот-курьер',[0,1,4,5],180],
+  ['Умная морозилка',[2,3,4,5],200],
+  ['Котобот',[0,1,4,5],240],
+  ['Ледогенератор',[2,3,4,5],260],
+  ['Генератор тунца',[0,1,2,3,4,5],500]
 ]
+const job=n=>jobs[n<9?n:3+(n-9)%6]
+const nat=n=>Number.isSafeInteger(n)&&n>=0
+const source=n=>n===null||[0,1,2].includes(n)
+const part=n=>Number.isInteger(n)&&n>=0&&n<6
+const oldGoals=[8,5,7,6,8,10,8,10,60]
+export function valid(a){
+  if(Array.isArray(a))return [5,7].includes(a.length)&&a.slice(0,5).every(nat)&&
+    a[1]<=5&&a[2]<=5&&a[4]<(oldGoals[a[3]]||12)&&
+    (a.length===5||(source(a[5])&&Array.isArray(a[6])&&a[6].length===2&&a[6].every(b=>Array.isArray(b)&&b.every(part))))
+  return a?.version===5&&[a.cash,a.level,a.mill,a.order].every(nat)&&a.level<=5&&a.mill<=5&&
+    source(a.machine)&&Array.isArray(a.installed)&&a.installed.every(k=>job(a.order)[1].includes(k))&&
+    new Set(a.installed).size===a.installed.length&&Array.isArray(a.trays)&&a.trays.length===2&&
+    a.trays.every((k,i)=>k===null||(part(k)&&k%2===i&&job(a.order)[1].includes(k)&&!a.installed.includes(k)))
+}
 
 export class Game {
+  cash=0
+  level=0
+  mill=0
+  order=0
+  installed=[]
+  trays=[null,null]
   machine=null
   elapsed=0
-  bins=[[],[]]
   buff=0
   cooldown=0
   timer=0
   toast=''
   remaining=0
   constructor(data,save=()=>{}){
-    ;[this.cash,this.level,this.mill,this.order,this.progress]=valid(data)?data:[0,0,0,0,0]
-    if(valid(data)&&data.length===7){
-      this.machine=data[5]
-      this.bins=data[6].map(bin=>[...bin])
-    }
     this.write=save
+    if(!valid(data))return
+    if(Array.isArray(data)){
+      ;[this.cash,this.level,this.mill,this.order]=data
+      // Convert legacy order credit to installed parts, keeping the order unfinished.
+      const credit=Math.floor(data[4]*this.required.length/(oldGoals[this.order]||12))
+      this.installed=this.required.slice(0,credit)
+      if(this.needed(data[5]))this.machine=data[5]
+      if(data[6]?.some(b=>b.length)){
+        const id=this.nextSource
+        this.trays=this.contents(id)
+      }
+      this.save()
+    }else{
+      for(const key of ['cash','level','mill','order','machine'])this[key]=data[key]
+      this.installed=[...data.installed]
+      this.trays=[...data.trays]
+    }
+  }
+  save(){
+    const {cash,level,mill,order,machine}=this
+    this.write({version:5,cash,level,mill,order,machine,installed:[...this.installed],trays:[...this.trays]})
   }
   get stage(){return Math.min(2,Math.floor(this.order/3))}
   get task(){return job(this.order)}
-  get capacity(){return 4+this.level}
+  get required(){return this.task[1]}
+  get duration(){return 2.4-.28*this.level}
   get busy(){return this.machine!==null}
-  get ready(){return this.bins.some(bin=>bin.length)}
-  save(){this.write([this.cash,this.level,this.mill,this.order,this.progress,this.machine,this.bins.map(bin=>[...bin])])}
+  get ready(){return this.trays.some(part)}
+  get complete(){return this.required.every(k=>this.installed.includes(k))}
+  get price(){return this.task[2]+this.mill*20}
+  get nextSource(){return objects.findIndex((_,id)=>this.needed(id))}
   contents(id){
-    const [chips,metal]=recipes[id].map(bin=>[...bin])
-    if(this.stage>=1){
-      if(id===1)metal.splice(0,2,4,4)
-      else metal[3]=4
-    }
-    if(this.stage===2){
-      if(id===2)chips.splice(0,3,5,5,5)
-      else chips[3]=5
-    }
-    return [chips,metal].map(bin=>Array.from({length:this.capacity},(_,i)=>bin[i%4]))
+    return [2*id,2*id+1].map(k=>this.required.includes(k)&&!this.installed.includes(k)?k:null)
   }
+  needed(id){return Number.isInteger(id)&&this.contents(id).some(part)}
   start(id){
-    if(this.busy||this.ready||!recipes[id])return false
+    if(this.busy||this.ready||!this.needed(id))return false
     this.machine=id
     this.elapsed=0
     this.save()
     return true
   }
   strike(){
-    if(this.busy)this.elapsed=Math.min(duration,this.elapsed+.32)
+    if(this.busy)this.elapsed=Math.min(this.duration,this.elapsed+.32)
   }
-  message(text){this.toast=text; this.remaining=2}
+  message(text){this.toast=text;this.remaining=2}
   pet(){
-    if(this.cooldown>0) return this.message('Болтик отдыхает ещё '+Math.ceil(this.cooldown)+' с')
+    if(this.cooldown>0)return this.message('Болтик отдыхает ещё '+Math.ceil(this.cooldown)+' с')
     this.cooldown=45
     this.buff=12
-    this.message('Мур-р! Лом вдвое дороже')
+    this.message('Мур-р! Цена заказа ×2')
   }
   cost(key){return (key==='mill'?50:25)*(this[key]+1)**2}
   upgrade(key){
     const cost=this.cost(key)
-    if(this[key]>=5) return
-    if(this.cash<cost) return this.message('Не хватает $'+(cost-this.cash))
+    if(this[key]>=5)return
+    if(this.cash<cost)return this.message('Не хватает $'+(cost-this.cash))
     this.cash-=cost
     this[key]++
     this.save()
   }
-  process(bin,destination){
-    if(!this.bins[bin]?.length||bin!==destination)return 0
-    const [,kind,count,bonus]=this.task
-    let sum=0
-    for(const part of this.bins[bin]){
-      sum+=(values[part]+this.mill*2)*(this.buff>0?2:1)
-      if(kind===-1||part===kind)this.progress++
-    }
-    this.bins[bin]=[]
-    if(this.progress>=count){
-      sum+=bonus
-      this.progress=0
-      this.order++
-
-      this.message(this.order===9?'Генератор запущен!':'Заказ выполнен! +$'+bonus)
-    }
-    this.cash+=sum
+  install(slot){
+    const k=this.trays[slot]
+    if(!part(k)||this.installed.includes(k)||!this.required.includes(k))return false
+    this.installed.push(k)
+    this.trays[slot]=null
     this.save()
-    return sum
+    return true
+  }
+  deliver(){
+    if(!this.complete)return 0
+    const amount=this.price*(this.buff>0?2:1)
+    this.cash+=amount
+    this.order++
+    this.installed=[]
+    this.message(this.order===9?'Генератор запущен!':'Заказ сдан! +$'+amount)
+    this.save()
+    return amount
   }
   tick(dt){
     if(this.busy){
       this.elapsed+=dt
-      if(this.elapsed>=duration){
-        this.bins=this.contents(this.machine)
+      if(this.elapsed>=this.duration){
+        this.trays=this.contents(this.machine)
         this.machine=null
         this.save()
       }
