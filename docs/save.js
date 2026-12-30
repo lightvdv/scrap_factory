@@ -1,4 +1,4 @@
-import {valid} from './game.js?v=070'
+import {valid} from './game.js?v=080'
 const key='scrap-cats.factory.v1'
 export let writable=true
 export function save(data){

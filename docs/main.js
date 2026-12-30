@@ -1,5 +1,5 @@
-import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds,tiers,unlockAt} from './game.js?v=070'
-import {load,save,writable} from './save.js?v=070'
+import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds,tiers,unlockAt} from './game.js?v=080'
+import {load,save,writable} from './save.js?v=080'
 
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
 const initial=await load()
@@ -22,7 +22,6 @@ function point(e){
   return {x:(e.clientX-r.left)*1200/r.width,y:(e.clientY-r.top)*720/r.height}
 }
 let drag=null
-const rows=[250,380,510]
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x))
 function move(p){
   aim={x:clamp(p.x,60,1140),y:clamp(p.y,190,545)}
@@ -41,12 +40,16 @@ function openCatalog(text=''){
 }
 function help(){
   if(drag?.object!==undefined)return 'Отпусти на верстаке для покупки'
+  if(hover>=0&&!drag){
+    const {id,grade}=game.offer(hover)
+    return objects[id]+'  •  '+conditions[grade]+'  •  Нажми для осмотра'
+  }
   if(drag)return 'Перетащи на чертёж для установки или замены'
   if(game.busy)return 'Нажимай на технику, чтобы помочь котам'
   if(game.complete)return 'Продай изделие или замени детали на лучшие'
   if(game.free<3)return 'Нужно 3 места. Установи или продай детали'
   if(game.stock.some(p=>game.needed(p.k)))return 'Перетащи деталь со склада на чертёж справа'
-  return 'Нажми на лот для осмотра или тяни на верстак'
+  return 'Нажми на технику или перетащи её на верстак'
 }
 function panelClick(x,y){
   if(panel==='start'){
@@ -107,22 +110,22 @@ canvas.onpointerdown=e=>{
   if(x>650&&x<875&&y<72){panel='reset';return}
   if(x>=865&&x<=1183&&y>=485&&y<=570&&game.complete){
     const amount=game.deliver()
-    if(game.newlyAvailable.length)openCatalog('Продано за $'+amount+'! Новые чертежи доступны для покупки')
+    if(game.newlyAvailable.length)game.message('+$'+amount+'   •   Открыты новые чертежи!')
     return
   }
   if(y>=605&&y<=682){
     for(const [key,left,w] of buttons)if(x>=left&&x<=left+w)game.upgrade(key)
     return
   }
-  if(x>=330&&x<=757&&y>=103&&y<158){openCatalog();return}
-  if(x>=19&&x<=314&&y>=104&&y<184){game.reroll();return}
+  if(x>=863&&x<=1183&&y>=101&&y<161){openCatalog();return}
+  if(x>=153&&x<=317&&y>=104&&y<=153){game.reroll();return}
   if(x>330&&x<850&&y>160&&y<430){
     if(game.busy)game.strike()
     else game.pet()
     return
   }
-  if(x>=15&&x<330&&y>=188&&y<578){
-    const slot=Math.floor((y-188)/130)
+  const slot=findLot(x,y)
+  if(slot>=0){
     if(game.busy){game.message('Коты ещё работают');return}
     drag={slot,object:game.offer(slot).id}
   }else{
@@ -134,14 +137,19 @@ canvas.onpointerdown=e=>{
   pointer=e.pointerId
   move(p)
 }
-canvas.onpointermove=e=>{if(pointer===e.pointerId)move(point(e))}
+canvas.onpointermove=e=>{
+  const p=point(e)
+  if(pointer===e.pointerId)move(p)
+  else if(e.pointerType==='mouse'&&!panel)hover=findLot(p.x,p.y)
+}
+canvas.onpointerleave=()=>{hover=-1}
 canvas.onpointerup=e=>{
   if(pointer!==e.pointerId)return
   const p=point(e)
   move(p)
   if(drag.object!==undefined){
     if(overBench()&&p.y>=155&&p.y<584){game.remaining=0;game.start(drag.slot)}
-    else if(p.x<320&&Math.abs(p.y-rows[drag.slot])<63){selected=drag.slot;panel='lot'}
+    else if(findLot(p.x,p.y)===drag.slot){selected=drag.slot;panel='lot'}
     else game.message('Перетащи лот на верстак')
   }else if(p.x>=850&&p.y>=112&&p.y<=578){
     if(game.install(drag.bin)){game.remaining=0;flash=.45}
@@ -153,6 +161,7 @@ canvas.onpointerup=e=>{
 }
 function cancel(){
   pointer=null
+  hover=-1
   drag=null
   aim={x:793,y:161}
 }
@@ -223,7 +232,20 @@ function landscape(){
   box(0,251,1200,9,'#754d40',0,3)
   box(0,260,1200,11,'#5a302329')
   for(let i=0;i<140;i++)box(i*157%1200,270+i*79%310,5+i%12,4,'#693d3226',2)
-  for(let i=0;i<12;i++)box(839,276+i*26,5,14,white,2)
+  // Power lines along the fence, behind the workshop.
+  for(const x of [280,604,928]){
+    box(x-4,128,9,102,'#475763',2)
+    line(x-18,138,x+18,138,'#475763',6)
+    for(const dx of [-12,12]){
+      line(x+dx,129,x+dx,141,'#475763',4)
+      ctx.beginPath()
+      ctx.moveTo(x+dx,132)
+      ctx.quadraticCurveTo(x+dx+166,192+dx,x+dx+324,132)
+      ctx.strokeStyle='#364859'
+      ctx.lineWidth=2
+      ctx.stroke()
+    }
+  }
 }
 function paw(x,y,c){
   dot(x,y+5,10,c,0,7)
@@ -316,25 +338,114 @@ function appliance(id,x,y,scale=1,damage=0){
   }
   ctx.restore()
 }
-function yard(){
-  box(19,104,294,75,ink,14)
-  label('БАРАХОЛКА',36,126,18,gold,'left')
-  label('Осмотр: клик',36,155,16,white,'left')
-  box(178,118,122,48,'#365774',10)
-  label(game.refresh>0?'Ещё '+Math.ceil(game.refresh)+' с':'Обновить',239,143,18,mint)
-  for(const [slot,y] of rows.entries()){
-    const {id,grade,cost}=game.offer(slot)
-    const useful=[2*id,2*id+1,6+id].some(k=>game.needed(k))
-    box(19,y-58,294,121,'#6d493c',15,4)
-    box(19,y-58,294,112,gradient(y-58,112,'#fff0c9','#e7b775'),14,4)
-    dot(96,y+38,66,'#69372840',0,9)
-    if(drag?.slot!==slot)appliance(id,95,y,.77)
-    label(objects[id],235,y-33,18,ink)
-    label(conditions[grade],235,y-8,16,'#7b4933')
-    box(175,y+9,120,34,ink,12)
-    label(cost?'$'+cost:'Даром',235,y+27,20,game.cash>=cost?mint:'#ff9c82')
-    if(useful){dot(36,y-39,11,ink);label('+',36,y-39,18,mint)}
+// Back-to-front placement. The price tag and the tilted body are both draggable.
+const heaps=[
+  {x:103,y:220,r:-.17,size:.96},
+  {x:225,y:343,r:.19,size:1.02},
+  {x:119,y:480,r:-.09,size:1.13}
+]
+let hover=-1
+function findLot(x,y){
+  for(let i=heaps.length-1;i>=0;i--){
+    const h=heaps[i],dx=x-h.x,dy=y-h.y
+    if(Math.abs(dx)<76&&Math.abs(dy-62)<21)return i
+    const u=(dx*Math.cos(h.r)+dy*Math.sin(h.r))/h.size
+    const v=(dy*Math.cos(h.r)-dx*Math.sin(h.r))/h.size
+    if(Math.abs(u)<[94,49,73][game.offer(i).id]&&Math.abs(v)<56)return i
   }
+  return -1
+}
+function tire(x,y,r,a){
+  local(x,y,a)
+  dot(0,0,r,'#455261',3,r*.87)
+  for(let i=0;i<14;i++){
+    ctx.rotate(tau/14)
+    line(0,-r*.9,3,-r*.7,'#273747',3)
+  }
+  dot(0,0,r*.55,'#1a2936',2,r*.48)
+  dot(2,3,r*.36,'#776355',0,r*.29)
+  ctx.restore()
+}
+function drum(x,y,a){
+  local(x,y,a)
+  box(-26,-33,52,65,gradient(-33,66,'#b56b42','#743f37'),5,3)
+  for(const j of [-17,10,27])box(-28,j,56,6,'#6e7a78',3,2)
+  dot(0,-31,26,'#8d5440',3,7)
+  dot(12,-32,5,ink,0,3)
+  ctx.restore()
+}
+function heap(x,y,width,depth,seed){
+  const shades=['#936148','#596777','#796660','#667877','#a77754','#4d575d']
+  local(x,y)
+  dot(0,depth*.65,width*.57,'#502c2644',0,depth*.43)
+  poly([-width*.55,depth*.7,-width*.4,0,0,-depth*.7,width*.48,0,width*.5,depth*.7,0,depth], '#4b4650')
+  for(let i=0;i<26;i++){
+    const n=seed+i*41,dx=Math.sin(n*13)*width*.44
+    const dy=(i/26-.6+Math.abs(dx)/width)*depth
+    local(dx,dy,Math.sin(n)*.9)
+    const w=19+n%31
+    box(-w/2,-8,w,18,shades[n%6],3,2)
+    line(3-w/2,-5,w/2-4,-5,'#ffffff40',2)
+    if(i%2===0)dot(5-w/2,3,2,ink)
+    ctx.restore()
+  }
+  ctx.restore()
+}
+function yard(){
+  ctx.save()
+  ctx.beginPath();ctx.rect(0,90,336,498);ctx.clip()
+  // Stacked metal, a derelict chassis and half-buried tyres.
+  heap(100,282,226,80,20)
+  heap(288,284,104,61,5)
+  local(261,247,.31)
+  box(-53,-37,106,68,'#a16949',6,4)
+  for(let j=-38;j<=38;j+=13)line(j,-30,j,25,'#714333',5)
+  ctx.restore()
+  tire(307,242,33,-.6)
+  drum(38,319,-.34)
+  tire(76,350,29,.6)
+  heap(211,388,210,61,10)
+  heap(74,443,134,89,43)
+  for(let i=0;i<3;i++){
+    local(45,390+i*12,-.35)
+    box(-64,-6,126,13,'#7c9699',4,3)
+    dot(58,0,6,ink)
+    ctx.restore()
+  }
+  tire(11,427,39,.28)
+  drum(276,478,.43)
+  heap(140,532,260,58,37)
+  tire(255,530,36,.33)
+  tire(304,553,21,-.6)
+  for(const [x,y] of [[15,369],[308,313],[303,491],[28,571],[218,562],[324,574]]){
+    for(let k=-2;k<=2;k++){
+      poly([x-4,y,x+k*13,y-16-14*Math.cos(k),x+5,y],k%2?'#688748':'#425c44',1)
+    }
+  }
+  for(const [i,h] of heaps.entries()){
+    const {id,cost,grade}=game.offer(i)
+    const useful=[2*id,2*id+1,6+id].some(k=>game.needed(k))
+    if(drag?.slot===i)continue
+    const hot=hover===i&&!panel&&!drag
+    dot(h.x,h.y+44,80,'#13212b5e',0,19)
+    local(h.x,h.y-(hot?7:0),h.r)
+    ctx.shadowColor=hot?'#fff389':'#ffefcb'
+    ctx.shadowBlur=hot?15:0
+    appliance(id,0,0,h.size)
+    ctx.restore()
+    // A small salvage tag stays horizontal even on a tilted appliance.
+    local(h.x,h.y+62)
+    box(-72,-17,144,34,hot?gold:ink,9,2)
+    label(cost?'$'+cost:'Даром',-40,1,17,hot?ink:game.cash>=cost?white:'#ffab95')
+    for(let j=0;j<3;j++)box(-5+j*13,-6,9,13,j<=grade?hot?ink:gold:'#506070',2)
+    if(useful){dot(53,0,11,mint);label('+',53,1,18,ink)}
+    ctx.restore()
+  }
+  ctx.restore()
+  box(14,104,303,46,ink,12)
+  label('СВАЛКА',32,128,20,white,'left')
+  box(157,109,155,36,'#34566a',9)
+  label(game.refresh>0?'Ещё '+Math.ceil(game.refresh)+' с':'Новый завоз',235,128,17,mint)
 }
 function worker(x,k){
   const beat=(1+Math.cos(game.elapsed* Math.PI*5+(k<0?Math.PI:0)))/2
@@ -556,7 +667,8 @@ function blueprint(){
   const active=drag?.bin!==undefined
   box(863,118,320,453,active?mint:ink,19,4)
   box(870,125,306,439,ink,14)
-  label((game.complete?'ГОТОВО':'СБОРКА')+'   •   $'+price(),1023,150,17,gold)
+  box(863,103,320,56,gold,14,4)
+  label('Сменить чертёж',1023,132,24,ink)
   label(game.task[0],1023,181,25,white)
   box(882,207,282,225,'#254963',9)
   for(let i=1;i<14;i++)line(882+i*20,208,882+i*20,431,'#ffffff12',1)
@@ -576,7 +688,7 @@ function blueprint(){
     box(880,488,286,65,gold,13)
     label('Продать   +$'+price(),1023,521,22,ink)
   }else{
-    label(active?'Отпусти деталь здесь':'Нужны детали',1023,458,19,active?mint:gold)
+    label(active?'Отпусти деталь здесь':'Нужны детали   •   $'+price(),1023,458,19,active?mint:gold)
     missing.forEach((k,i)=>{
       const x=954+i%2*139,y=489+Math.floor(i/2)*26
       label(parts[k],x,y,17,game.stock.some(p=>p.k===k)?mint:white)
@@ -691,19 +803,13 @@ function crane(){
   box(x-49,base-9,98,10,'#cde6ea',3,3)
 }
 function hud(){
-  box(338,106,418,47,gold,13,3)
-  const goal=game.nextTier
-  label('Чертежи   '+game.owned.length+'/'+jobs.length,goal?442:548,131,21,ink)
-  if(goal){
-    box(546,113,200,33,ink,10)
-    label('Продажи   '+game.sales+' / '+goal.sales,646,131,17,mint)
-  }
   box(0,0,1200,72,ink)
   box(24,13,46,46,gold,14)
   paw(47,38,ink)
   label('SCRAP',87,38,32,white,'left',900)
   label('CATS',209,38,32,gold,'left',900)
-  label(game.generator?"Тунец +$25 каждые 5 с":["Дедушкина свалка",'Медный порт','Технопарк'][game.stage],476,38,23,white)
+  const goal=game.nextTier
+  label(game.generator?'Тунец +$25 каждые 5 с':goal?'Продажи   '+game.sales+' / '+goal.sales:'Продано: '+game.sales,476,38,21,mint)
   box(651,10,223,52,'#3c5670',14)
   label('Начать заново',762,38,21,white)
   dot(970,36,21,gold,3);dot(970,36,15,'#ec9226');label('$',970,38,22,white)
@@ -722,7 +828,7 @@ function hud(){
     label(max?'MAX':'$'+game.cost(key),x+w-17,631,21,ink,'right')
     label('Ур. '+game[key]+'   ·   '+desc,x+17,659,16,ink,'left',600)
   }
-  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.7.0',1172,701,16,'#bbcedb','right')
+  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.8.0',1172,701,16,'#bbcedb','right')
 }
 let last=performance.now()
 function frame(now){
