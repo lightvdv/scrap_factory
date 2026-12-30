@@ -8,14 +8,12 @@
 
 ## Запуск
 
-В корне проекта выполните `python3 -m http.server 8080 --directory docs` и откройте http://localhost:8080/. Готовая сборка работает без установки Godot.
+Игра работает на HTML5 Canvas и JavaScript без внешних библиотек. В корне проекта запустите `python3 -m http.server 8080` и откройте http://localhost:8080/docs/. Правки в docs/ доступны после обновления страницы. Для проверки кампании и улучшений выполните `node --test` в Node.js 22 или новее.
 
-Для разработки откройте project.godot в Godot 4.7.2. С установленными шаблонами экспорта обновите веб-сборку командой `godot --headless --export-release Web docs/index.html`.
-
-Проверка кампании в Linux с отдельным сохранением — `XDG_DATA_HOME=$(mktemp -d) godot --headless --script tests/campaign.gd`.
+При первом запуске на том же сайте игра читает сохранение Godot из IndexedDB и переносит его в localStorage. Старый файл остаётся в браузере. Версия на Godot доступна в истории Git по коммиту 924e51e.
 
 ## GitHub Pages
 
-GitHub Pages публикует ветку main из корня. Стартовая страница открывает сборку в docs/. [Играть в Scrap Cats](https://lightvdv.github.io/scrap_factory/).
+GitHub Pages публикует ветку main из корня. Стартовая страница открывает игру в docs/. [Играть в Scrap Cats](https://lightvdv.github.io/scrap_factory/).
 
-Версия игры — 0.2.0.
+Версия игры — 0.3.0.
