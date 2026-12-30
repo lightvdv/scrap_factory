@@ -6,17 +6,29 @@ const orders = [
   ['Процессор',5,8,140], ['Катушки',4,10,180], ['Генератор тунца',-1,60,300]
 ]
 const job = n => orders[n] || ['Заказ Барона',(n-9)%6,12,200]
-export const valid = a => Array.isArray(a) && a.length===5 &&
-  a.every(v=>Number.isSafeInteger(v)&&v>=0) && a[1]<=5 && a[2]<=5 && a[4]<job(a[3])[2]
+export const valid = a => Array.isArray(a) && (a.length===5||(
+    a.length===7 && [null,0,1,2].includes(a[5]) &&
+    Array.isArray(a[6]) && a[6].length===2 && a[6].every(bin=>
+      Array.isArray(bin) && (bin.length===0 || (a[5]===null && bin.length>=4 && bin.length<=9)) &&
+      bin.every(k=>Number.isInteger(k)&&k>=0&&k<parts.length))
+  )) &&
+  a.slice(0,5).every(v=>Number.isSafeInteger(v)&&v>=0) && a[1]<=5 && a[2]<=5 && a[4]<job(a[3])[2]
 
-function spawn(s){
-  s.x=77+(s.slot%8)*101+Math.random()*36-18
-  s.y=316+Math.floor(s.slot/8)*105+Math.random()*38-19
-  s.r=Math.random()*1.6-.8
-}
+export const objects=['Автомобиль','Холодильник','Телевизор']
+export const routes=['Дробилка','Плавильня']
+export const duration=2.4
+
+// Each appliance yields a box of mechanisms and a box of metal.
+const recipes=[
+  [[0,0,0,3],[1,1,1,2]],
+  [[3,3,0,3],[2,2,2,1]],
+  [[3,0,3,0],[1,1,2,2]]
+]
 
 export class Game {
-  cargo=[]
+  machine=null
+  elapsed=0
+  bins=[[],[]]
   buff=0
   cooldown=0
   timer=0
@@ -24,22 +36,39 @@ export class Game {
   remaining=0
   constructor(data,save=()=>{}){
     ;[this.cash,this.level,this.mill,this.order,this.progress]=valid(data)?data:[0,0,0,0,0]
+    if(valid(data)&&data.length===7){
+      this.machine=data[5]
+      this.bins=data[6].map(bin=>[...bin])
+    }
     this.write=save
-    this.stock()
   }
   get stage(){return Math.min(2,Math.floor(this.order/3))}
   get task(){return job(this.order)}
-  get capacity(){return 4+this.level*2}
-  get radius(){return 99+12*this.level}
-  save(){this.write([this.cash,this.level,this.mill,this.order,this.progress])}
-  stock(){
-    const slots=Array.from({length:24},(_,i)=>i)
-    const kinds=slots.map(i=>i%(4+this.stage))
-    this.pile=slots.map(slot=>{
-      const s={slot,kind:kinds.splice(Math.floor(Math.random()*kinds.length),1)[0]}
-      spawn(s)
-      return s
-    })
+  get capacity(){return 4+this.level}
+  get busy(){return this.machine!==null}
+  get ready(){return this.bins.some(bin=>bin.length)}
+  save(){this.write([this.cash,this.level,this.mill,this.order,this.progress,this.machine,this.bins.map(bin=>[...bin])])}
+  contents(id){
+    const [chips,metal]=recipes[id].map(bin=>[...bin])
+    if(this.stage>=1){
+      if(id===1)metal.splice(0,2,4,4)
+      else metal[3]=4
+    }
+    if(this.stage===2){
+      if(id===2)chips.splice(0,3,5,5,5)
+      else chips[3]=5
+    }
+    return [chips,metal].map(bin=>Array.from({length:this.capacity},(_,i)=>bin[i%4]))
+  }
+  start(id){
+    if(this.busy||this.ready||!recipes[id])return false
+    this.machine=id
+    this.elapsed=0
+    this.save()
+    return true
+  }
+  strike(){
+    if(this.busy)this.elapsed=Math.min(duration,this.elapsed+.32)
   }
   message(text){this.toast=text; this.remaining=2}
   pet(){
@@ -57,34 +86,20 @@ export class Game {
     this[key]++
     this.save()
   }
-  // Select along the entire swipe, including the initial press.
-  collect(a,b){
-    const dx=b.x-a.x, dy=b.y-a.y, len=dx*dx+dy*dy
-    const distance=s=>(s.x-a.x)**2+(s.y-a.y)**2
-    const hits=this.pile.filter(s=>{
-      if(this.cargo.includes(s)) return false
-      const t=Math.min(1,Math.max(0,((s.x-a.x)*dx+(s.y-a.y)*dy)/(len||1)))
-      return (s.x-a.x-t*dx)**2+(s.y-a.y-t*dy)**2<=this.radius**2
-    })
-    hits.sort((x,y)=>distance(x)-distance(y))
-    this.cargo.push(...hits.slice(0,this.capacity-this.cargo.length))
-  }
-  release(sell){
+  process(bin,destination){
+    if(!this.bins[bin]?.length||bin!==destination)return 0
     const [,kind,count,bonus]=this.task
     let sum=0
-    for(const s of this.cargo){
-      spawn(s)
-      if(!sell) continue
-      sum+=(values[s.kind]+this.mill*2)*(this.buff>0?2:1)
-      if(kind===-1||s.kind===kind) this.progress++
+    for(const part of this.bins[bin]){
+      sum+=(values[part]+this.mill*2)*(this.buff>0?2:1)
+      if(kind===-1||part===kind)this.progress++
     }
-    this.cargo=[]
-    if(!sum) return 0
+    this.bins[bin]=[]
     if(this.progress>=count){
       sum+=bonus
       this.progress=0
       this.order++
-      this.stock()
+
       this.message(this.order===9?'Генератор запущен!':'Заказ выполнен! +$'+bonus)
     }
     this.cash+=sum
@@ -92,6 +107,14 @@ export class Game {
     return sum
   }
   tick(dt){
+    if(this.busy){
+      this.elapsed+=dt
+      if(this.elapsed>=duration){
+        this.bins=this.contents(this.machine)
+        this.machine=null
+        this.save()
+      }
+    }
     this.remaining-=dt
     this.buff=Math.max(0,this.buff-dt)
     this.cooldown=Math.max(0,this.cooldown-dt)
