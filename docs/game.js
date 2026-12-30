@@ -135,6 +135,8 @@ export class Game {
   get price(){return Math.round((this.task[2]+this.mill*20)*(1+this.quality*.35))}
   get free(){return limit-this.stock.length-this.pending.length}
   needed(k){return this.required.includes(k)&&!this.installed.includes(k)}
+  missing(k){return this.needed(k)&&!this.stock.some(p=>p.k===k)}
+  targets(id){return [id*2,id*2+1,id+6].filter(k=>this.missing(k))}
   restock(){
     const first=Math.floor(this.rng()*3)
     this.market=[first,(first+1+Math.floor(this.rng()*2))%3,Math.floor(this.rng()*3)].map(id=>this.lot(id))

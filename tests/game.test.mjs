@@ -140,3 +140,20 @@ test('prior purchases stay available below the new sales thresholds',()=>{
   assert.equal(loaded.sales,0)
   assert.equal(loaded.select(6),false)
 })
+
+test('yard hints track missing parts, including optional salvage',()=>{
+  const game=new Game()
+  game.plan=10
+  assert.deepEqual(game.targets(0),[0,1,6])
+  assert.deepEqual(game.targets(1),[])
+  game.stock=[{k:0,q:0},{k:1,q:3}]
+  game.install(0)
+  assert.deepEqual(game.targets(0),[6])
+  game.stock.push({k:6,q:1})
+  assert.deepEqual(game.targets(0),[])
+  game.sell(1)
+  assert.deepEqual(game.targets(0),[6])
+  game.select(2)
+  assert.deepEqual(game.targets(0),[])
+  assert.deepEqual(game.targets(2),[4,5])
+})

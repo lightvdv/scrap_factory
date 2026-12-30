@@ -1,5 +1,5 @@
-import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds,tiers,unlockAt} from './game.js?v=080'
-import {load,save,writable} from './save.js?v=080'
+import {Game,parts,objects,grades,conditions,jobs,costs,limit,salvage,odds,tiers,unlockAt} from './game.js?v=081'
+import {load,save,writable} from './save.js?v=081'
 
 const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d')
 const initial=await load()
@@ -42,6 +42,8 @@ function help(){
   if(drag?.object!==undefined)return 'Отпусти на верстаке для покупки'
   if(hover>=0&&!drag){
     const {id,grade}=game.offer(hover)
+    const wanted=game.targets(id)
+    if(wanted.length)return 'Могут выпасть: '+wanted.map(k=>parts[k]).join(', ')
     return objects[id]+'  •  '+conditions[grade]+'  •  Нажми для осмотра'
   }
   if(drag)return 'Перетащи на чертёж для установки или замены'
@@ -348,7 +350,7 @@ let hover=-1
 function findLot(x,y){
   for(let i=heaps.length-1;i>=0;i--){
     const h=heaps[i],dx=x-h.x,dy=y-h.y
-    if(Math.abs(dx)<76&&Math.abs(dy-62)<21)return i
+    if(Math.abs(dy-62)<21&&Math.abs(dx)<(game.targets(game.offer(i).id).length?91:55))return i
     const u=(dx*Math.cos(h.r)+dy*Math.sin(h.r))/h.size
     const v=(dy*Math.cos(h.r)-dx*Math.sin(h.r))/h.size
     if(Math.abs(u)<[94,49,73][game.offer(i).id]&&Math.abs(v)<56)return i
@@ -424,21 +426,25 @@ function yard(){
   }
   for(const [i,h] of heaps.entries()){
     const {id,cost,grade}=game.offer(i)
-    const useful=[2*id,2*id+1,6+id].some(k=>game.needed(k))
+    const useful=game.targets(id).length>0
     if(drag?.slot===i)continue
     const hot=hover===i&&!panel&&!drag
     dot(h.x,h.y+44,80,'#13212b5e',0,19)
     local(h.x,h.y-(hot?7:0),h.r)
-    ctx.shadowColor=hot?'#fff389':'#ffefcb'
-    ctx.shadowBlur=hot?15:0
+    ctx.shadowColor=useful?'#36ff9d':'#fff389'
+    ctx.shadowBlur=hot?18:useful?10:0
     appliance(id,0,0,h.size)
     ctx.restore()
     // A small salvage tag stays horizontal even on a tilted appliance.
     local(h.x,h.y+62)
-    box(-72,-17,144,34,hot?gold:ink,9,2)
-    label(cost?'$'+cost:'Даром',-40,1,17,hot?ink:game.cash>=cost?white:'#ffab95')
-    for(let j=0;j<3;j++)box(-5+j*13,-6,9,13,j<=grade?hot?ink:gold:'#506070',2)
-    if(useful){dot(53,0,11,mint);label('+',53,1,18,ink)}
+    const width=useful?180:102
+    box(-width/2,-17,width,34,hot?gold:ink,9,2)
+    label(cost?'$'+cost:'Даром',-width/2+30,1,cost?17:15,hot?ink:game.cash>=cost?white:'#ffab95')
+    for(let j=0;j<3;j++)box(-width/2+60+j*12,-6,8,13,j<=grade?hot?ink:gold:'#506070',2)
+    if(useful){
+      box(8,-14,79,28,mint,6)
+      label('Для сборки',48,1,13,ink)
+    }
     ctx.restore()
   }
   ctx.restore()
@@ -707,9 +713,12 @@ function overlay(){
     label('Хотя бы одна основная деталь   •   обе с шансом '+both+'%',600,211,20)
     for(const [i,k] of [id*2,id*2+1,id+6].entries()){
       const x=399+i*200
-      box(x-91,245,182,122,dark,12)
-      component(k,x,288,.8)
-      label(parts[k],x,345,19,i===2?gold:white)
+      const wanted=game.missing(k)
+      box(x-91,235,182,142,wanted?'#226352':dark,12)
+      const status=wanted?'Для сборки':game.installed.includes(k)?'Установлено':game.stock.some(p=>p.k===k)?'На складе':''
+      label(status,x,254,16,wanted?mint:'#9eb8ca')
+      component(k,x,302,.8)
+      label(parts[k],x,356,19,wanted?mint:i===2?gold:white)
     }
     label('Дополнительно: '+parts[id+6]+'   •   '+extra+'%',600,399,21,gold)
     label('Чем лучше лот, тем чаще выпадают детали с 3–4 звёздами',600,436,17)
@@ -828,7 +837,7 @@ function hud(){
     label(max?'MAX':'$'+game.cost(key),x+w-17,631,21,ink,'right')
     label('Ур. '+game[key]+'   ·   '+desc,x+17,659,16,ink,'left',600)
   }
-  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.8.0',1172,701,16,'#bbcedb','right')
+  label((writable?'':'Без сохранения  ·  ')+'Scrap Cats   v0.8.1',1172,701,16,'#bbcedb','right')
 }
 let last=performance.now()
 function frame(now){
