@@ -1,245 +1,243 @@
 import {
   game,
-  place,
   start,
   tick,
-  heroes,
+  move,
   pads,
-  mastery,
+  skills,
+  points,
+  thresholds,
+  level,
+  learn,
+  reset,
+  elements,
+  colors,
   waves,
-} from "./game.js";
-import { portrait, draw } from "./art.js";
+} from "./game.js?v=2";
+import { draw } from "./art.js?v=2";
 const $ = (s) => document.querySelector(s),
   canvas = $("canvas"),
-  key = "muromagi.xp.1";
-let saved;
+  dialog = $("dialog"),
+  key = "muromagi.rpg.2";
+let saved,
+  offline = false;
 try {
-  const v = JSON.parse(localStorage.getItem(key));
-  if (
-    Array.isArray(v) &&
-    v.length === 3 &&
-    v.every((x) => Number.isSafeInteger(x) && x >= 0)
-  )
-    saved = v;
-} catch {}
+  saved = JSON.parse(localStorage.getItem(key));
+} catch {
+  offline = true;
+}
 let g = game(saved),
-  id = 1,
-  from = null,
+  selected = 0,
   speed = 1,
-  paused = false,
-  message = "",
-  lastXp = "",
-  lastUi = "",
-  pointer;
-const cards = heroes.map((h, i) => {
-  const b = document.createElement("button");
-  b.className = "card";
-  b.style.setProperty("--c", h.color);
-  b.innerHTML =
-    '<canvas width="160" height="160"></canvas><div><b>' +
-    h.name +
-    "</b> · " +
-    h.element +
-    "<span>" +
-    h.trait +
-    " · " +
-    h.skill +
-    "</span><em></em></div>";
-  portrait(b.firstChild, i);
-  b.onclick = () => {
-    from = null;
-    id = i;
-    message = "";
-  };
-  $("#cards").append(b);
-  return b;
-});
-$("#circle").innerHTML = [0, 2, 1, 0]
-  .map(
-    (i) =>
-      '<span style="color:' +
-      heroes[i].color +
-      '">' +
-      heroes[i].element +
-      "</span>",
-  )
-  .join(" → ");
+  detail = null,
+  show = false,
+  down = null,
+  last = "",
+  prev = performance.now(),
+  stored = "";
+function select(i) {
+  selected = i;
+  detail = null;
+  show = true;
+}
 function hit(e) {
   const r = canvas.getBoundingClientRect();
-  return pads.findIndex(
-    ([x, y]) =>
-      Math.hypot(
-        ((e.clientX - r.left) * 900) / r.width - x,
-        ((e.clientY - r.top) * 510) / r.height - y,
-      ) < 46,
+  const x = ((e.clientX - r.left) * 1536) / r.width,
+    y = ((e.clientY - r.top) * 1024) / r.height;
+  const c = g.cats.findIndex((c) => {
+    const [a, b] = pads[c.pad];
+    return Math.abs(x - a) < 85 && y > b - 152 && y < b + 44;
+  });
+  const p = pads.findIndex(
+    ([a, b]) => Math.abs(x - a) < 80 && Math.abs(y - b) < 65,
   );
-}
-function action(i) {
-  message = "";
-  if (i < 0 || i === from) {
-    from = null;
-    return;
-  }
-  if (from === null && g.cats[i]) {
-    from = i;
-    id = g.cats[i].id;
-    return;
-  }
-  buyOrMove(i);
-}
-function buyOrMove(i) {
-  if (place(g, id, i, from)) {
-    from = null;
-    message = "";
-  } else
-    message =
-      from === null && g.gold < 40
-        ? "Нужно 40 монет. Дождись убийства монстров."
-        : "Нужны одинаковые герои с равным числом звёзд.";
+  return { c, p };
 }
 canvas.onpointerdown = (e) => {
-  if (paused) return;
-  const i = hit(e);
-  pointer = i;
+  down = hit(e);
   canvas.setPointerCapture(e.pointerId);
+  if (down.c >= 0) select(down.c);
 };
 canvas.onpointerup = (e) => {
-  if (paused || pointer === undefined) return;
-  const i = hit(e);
-  if (pointer !== i && g.cats[pointer]) {
-    from = pointer;
-    id = g.cats[from].id;
-  }
-  action(i);
-  pointer = undefined;
+  if (!down) return;
+  const { c, p } = hit(e);
+  if (c >= 0) select(c);
+  else if (p >= 0) move(g, selected, p);
+  else show = false;
+  down = null;
 };
-canvas.onpointercancel = () => (pointer = undefined);
+canvas.onpointercancel = () => (down = null);
+const tabs = g.cats.map((c, i) => {
+  const b = document.createElement("button");
+  b.onclick = () => select(i);
+  $("nav").append(b);
+  return b;
+});
+const nodes = skills.map((branch, i) => {
+  const col = document.createElement("div");
+  col.className = "branch";
+  col.style.setProperty("--color", colors[i]);
+  col.innerHTML = "<span>" + elements[i] + "</span>";
+  $("#tree").append(col);
+  return branch.map(([name], j) => {
+    const b = document.createElement("button");
+    b.onclick = () => {
+      detail = [i, j];
+    };
+    col.append(b);
+    return b;
+  });
+});
+function update() {
+  const data = JSON.stringify(
+    g.cats.map(({ xp, id, rank }) => ({ xp, id, rank })),
+  );
+  if (stored !== data) {
+    stored = data;
+    try {
+      localStorage.setItem(key, data);
+    } catch {
+      offline = true;
+    }
+  }
+  const state = [
+    data,
+    selected,
+    detail,
+    g.phase,
+    g.wave,
+    g.hp,
+    g.left,
+    g.mobs.length,
+    dialog.open,
+  ].join("|");
+  if (last === state) return;
+  last = state;
+  const c = g.cats[selected],
+    lvl = level(c),
+    n = points(c),
+    fight = g.phase === "fight",
+    wave = fight ? g.wave : Math.min(waves, g.wave + 1),
+    el = (wave - 1) % 3;
+  $("#life").textContent = "♦ " + g.hp + "/10";
+  $("#wave").innerHTML =
+    "Волна " +
+    wave +
+    ' / 10　<span style="color:' +
+    colors[el] +
+    '">' +
+    elements[el] +
+    "</span>" +
+    (wave % 5 === 0 ? " · Босс" : "");
+  $("#hint").textContent = offline
+    ? "Сохранение недоступно в этом браузере"
+    : fight
+      ? "Осталось врагов — " +
+        (g.mobs.length + g.left) +
+        " · Сильнее против них — " +
+        elements[(el + 1) % 3].toLowerCase()
+      : "Выбери кота и нажми на свободный круг для перемещения.";
+  $("#go").textContent = fight ? "В бою" : "▶ Начать волну";
+  $("#go").disabled = fight || dialog.open;
+  tabs.forEach((b, i) => {
+    b.classList.toggle("active", i === selected);
+    b.textContent = g.cats[i].name + (points(g.cats[i]) ? " ↑" : "");
+  });
+  $(".hero h2").textContent = c.name;
+  $("#class").style.color = colors[c.id];
+  $("#class").textContent = "Ур. " + lvl + " · " + elements[c.id];
+  $("progress").max = thresholds[lvl] || 1;
+  $("progress").value = thresholds[lvl] ? c.xp : 1;
+  $("small").textContent =
+    c.xp +
+    (thresholds[lvl] ? " / " + thresholds[lvl] + " опыта" : " опыта · Макс.");
+  $("#points").textContent = "Очки · " + n;
+  const can = (i, j) => n && c.rank === j && (!j || c.id === i);
+  nodes.forEach((col, i) =>
+    col.forEach((b, j) => {
+      const known = c.id === i && c.rank > j;
+      b.className = known ? "known" : can(i, j) ? "available" : "";
+      b.textContent = (known ? "✓ " : can(i, j) ? "+ " : "") + skills[i][j][0];
+    }),
+  );
+  $("#refund").disabled = fight || !c.rank;
+  const info = $("#info");
+  const infoKey = [selected, c.rank, n, detail, detail ? "" : c.xp].join("|");
+  if (info.dataset.key === infoKey) return;
+  info.dataset.key = infoKey;
+  info.textContent = n
+    ? "Выбери подсвеченный навык. Первая способность определит стихию героя."
+    : c.rank === 3
+      ? "Ветка изучена. Уровни продолжают повышать урон."
+      : "Каждое попадание даёт 1 опыт. Следующее очко через " +
+        (thresholds[lvl] - c.xp) +
+        " попаданий. Нажми на навык для описания.";
+  if (detail) {
+    const [i, j] = detail;
+    info.textContent = skills[i][j][1] + " ";
+    if (can(i, j)) {
+      const b = document.createElement("button");
+      b.textContent = "Изучить · 1 очко";
+      b.onclick = () => {
+        learn(c, i, j);
+        detail = null;
+      };
+      info.append(b);
+    } else
+      info.textContent +=
+        c.rank && i !== c.id
+          ? "Смени путь между волнами."
+          : j < c.rank
+            ? "Изучено."
+            : j > c.rank
+              ? "Сначала изучи предыдущий навык."
+              : "Нужно 1 очко.";
+  }
+}
+$("#refund").onclick = () => {
+  reset(g, selected);
+  detail = null;
+};
 $("#speed").onclick = () => {
   $("#speed").textContent = "×" + (speed = speed === 1 ? 2 : 1);
 };
 $("#go").onclick = () => {
-  if (from !== null) {
-    const dest = from;
-    from = null;
-    buyOrMove(dest);
-  } else {
-    message = "";
-    start(g);
-  }
+  start(g);
+  show = false;
 };
-function dialog(title, end = false) {
-  pointer = undefined;
-  paused = true;
-  $("#modal").hidden = false;
-  $("article h2").textContent = title;
-  $("article p").textContent =
-    "Волна " + g.wave + " из " + waves + ". Опыт героев сохранится.";
+function pause(title, end = false) {
+  $("dialog h2").textContent = title;
   $("#resume").hidden = end;
+  dialog.showModal();
 }
-$("#pause").onclick = () => {
-  if (!paused) dialog("Пауза");
+dialog.oncancel = (e) => {
+  if ($("#resume").hidden) e.preventDefault();
 };
-$("#reset").onclick = () => {
-  if (!paused) dialog("Начать заново?");
-};
-$("#resume").onclick = () => {
-  paused = false;
-  $("#modal").hidden = true;
-};
+$("#pause").onclick = () => pause("Пауза");
+$("#restart").onclick = () => pause("Начать заново?");
+$("#resume").onclick = () => dialog.close();
 $("#again").onclick = () => {
-  g = game(g.xp);
-  from = null;
-  message = "";
-  id = 1;
-  $("#resume").click();
+  g = game(g.cats);
+  select(0);
+  show = false;
+  dialog.close();
 };
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && !paused && g.phase === "fight") dialog("Пауза");
+  if (document.hidden && !dialog.open && g.phase === "fight") pause("Пауза");
 });
-function ui() {
-  const xp = g.xp.join();
-  if (xp !== lastXp) {
-    lastXp = xp;
-    try {
-      localStorage.setItem(key, JSON.stringify(g.xp));
-    } catch {}
-    cards.forEach((b, i) => {
-      const n = mastery(g.xp[i]);
-      b.querySelector("em").textContent =
-        "Ур. " +
-        (1 + n) +
-        " · " +
-        (n === 10 ? "Максимум" : g.xp[i] + " / " + 8 * (n + 1) ** 2 + " опыта");
-    });
-  }
-  const state = [
-    id,
-    from,
-    g.phase,
-    g.gold,
-    g.hp,
-    g.wave,
-    g.left,
-    g.mobs.length,
-    message,
-    paused,
-  ].join("|");
-  if (state === lastUi) return;
-  lastUi = state;
-  const fight = g.phase === "fight",
-    el = (fight ? g.wave - 1 : g.wave) % 3,
-    a = g.cats[from];
-  cards.forEach((b, i) => b.classList.toggle("active", i === id));
-  $("#stats").innerHTML =
-    '<span style="color:#ff8999">♥ ' +
-    g.hp +
-    '</span><span style="color:#ffda75">🪙 ' +
-    g.gold +
-    "</span><span>Волна " +
-    g.wave +
-    "/" +
-    waves +
-    "</span>";
-  $("#next").textContent =
-    (fight
-      ? "Осталось " + (g.left + g.mobs.length)
-      : "Далее" + ((g.wave + 1) % 5 ? "" : " · Босс")) +
-    " · " +
-    heroes[el].element +
-    " · Бонус ×1,6 у " +
-    ["Искры", "Росы", "Листика"][(el + 1) % 3];
-  $("#hint").textContent =
-    message ||
-    (a
-      ? heroes[id].name + " · Выбери место для переноса или слияния."
-      : heroes[id].name + " · Нажми «+» для призыва или кота для улучшения.");
-  const go = $("#go");
-  go.textContent = a
-    ? a.rank === 1
-      ? "Слить ★★ · 40"
-      : "Нужен кот " + "★".repeat(a.rank)
-    : fight
-      ? "Идёт бой"
-      : "▶ Волна " + (g.wave + 1);
-  if (a?.rank === 3) go.textContent = "Макс. ★★★";
-  go.disabled =
-    paused ||
-    (a ? a.rank !== 1 || g.gold < 40 : fight || !g.cats.some(Boolean));
-}
-let prev = performance.now();
 function frame(t) {
   let dt = Math.min(0.1, (t - prev) / 1000) * speed;
   prev = t;
-  if (!paused) {
+  if (!dialog.open) {
     while (dt > 0) {
       tick(g, Math.min(dt, 0.02));
       dt -= 0.02;
     }
+    draw(g, selected, show);
     if (["won", "lost"].includes(g.phase))
-      dialog(g.phase === "won" ? "Роща спасена!" : "Кристалл разбит", true);
-    draw(canvas, g, id, from);
+      pause(g.phase === "won" ? "Роща спасена!" : "Кристалл разбит", true);
   }
-  ui();
+  update();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

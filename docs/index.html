@@ -2,55 +2,53 @@
 <html lang="ru">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Муромаги · Оборона рощи</title>
-  <link rel="stylesheet" href="style.css" />
+  <title>Муромаги · Лунная роща</title>
+  <link rel="stylesheet" href="style.css?v=2" />
   <main>
     <header>
-      <span class="logo">🐾</span>
-      <h1>Муромаги</h1>
-      <div id="stats"></div>
-      <button id="speed">×1</button
+      <h1>☾ Муромаги</h1>
+      <span class="location">✦　Лунная роща</span><strong id="life"></strong
+      ><button id="speed">×1</button
       ><button id="pause" aria-label="Пауза">❚❚</button
-      ><button id="reset" title="Начать забег заново">↻</button>
+      ><button id="restart" aria-label="Начать заново">↻</button>
     </header>
     <section>
       <div class="left">
-        <div class="field">
-          <canvas width="1800" height="1020"></canvas>
-          <div id="modal" hidden>
-            <article>
-              <h2></h2>
-              <p></p>
-              <button id="resume">Продолжить</button
-              ><button id="again">Новый забег</button>
-            </article>
-          </div>
-        </div>
+        <canvas width="1536" height="1024"></canvas>
         <div class="bar">
           <div>
-            <strong id="next"></strong>
-            <div id="hint"></div>
+            <strong id="wave"></strong>
+            <p id="hint"></p>
           </div>
           <button id="go"></button>
         </div>
       </div>
       <aside>
-        <h2>Коты-герои <small>40 🪙</small></h2>
-        <div id="cards"></div>
-        <div class="guide">
-          <b>Сильнее ×1,6</b> · слабее ×0,6
-          <div id="circle"></div>
-          <p>
-            Объедини двух одинаковых котов одной звёздности до ★★★. Перемещай
-            бесплатно.
-          </p>
-          <p>
-            Убийства дают герою опыт навсегда. Каждый уровень даёт +8% урона.
-          </p>
+        <nav></nav>
+        <div class="hero">
+          <img src="mage.webp" alt="Кот-маг" />
+          <div>
+            <h2></h2>
+            <div id="class"></div>
+            <progress></progress><small></small>
+          </div>
         </div>
+        <div class="heading">Древо навыков <b id="points"></b></div>
+        <div id="tree"></div>
+        <div id="info"></div>
+        <button id="refund">Вернуть очки</button>
       </aside>
     </section>
-    <footer>Лунная роща　 •　 Муромаги v0.1.0</footer>
+    <footer>
+      Огонь сильнее природы · Природа сильнее воды · Вода сильнее огня
+      <span>Муромаги v0.2.0</span>
+    </footer>
+    <dialog>
+      <h2></h2>
+      <p>Опыт и навыки героев сохранятся.</p>
+      <button id="resume">Продолжить</button>
+      <button id="again">Новый забег</button>
+    </dialog>
   </main>
-  <script type="module" src="main.js"></script>
+  <script type="module" src="main.js?v=2"></script>
 </html>
