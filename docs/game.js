@@ -1,268 +1,190 @@
-export const objects=['Автомобиль','Холодильник','Телевизор']
-export const parts=['Рама','Колёса','Радиатор','Компрессор','Экран','Плата','Мотор','Вентилятор','Динамик']
-// Parts are installed once each. The drawing updates after every installation.
-export const jobs=[
-  ['Тележка',[0,1],65],
-  ['Охладитель',[2,3],80],
-  ['Эхолот',[4,5],95],
-  ['Холодный фургон',[0,1,2,3],160],
-  ['Робот-курьер',[0,1,4,5],180],
-  ['Умная морозилка',[2,3,4,5],200],
-  ['Котобот',[0,1,4,5],240],
-  ['Ледогенератор',[2,3,4,5],260],
-  ['Генератор тунца',[0,1,2,3,4,5],500],
-  ['Мяу-колонка',[5,8],150],
-  ['Усатый турбоход',[0,1,6],220],
-  ['Обдув для лап',[4,7],165]
-]
-const job=n=>jobs[n<9?n:3+(n-9)%6]
-const nat=n=>Number.isSafeInteger(n)&&n>=0
-const source=n=>n===null||[0,1,2].includes(n)
-const part=n=>Number.isInteger(n)&&n>=0&&n<6
-const oldGoals=[8,5,7,6,8,10,8,10,60]
-function legacy(a){
-  if(Array.isArray(a))return [5,7].includes(a.length)&&a.slice(0,5).every(nat)&&
-    a[1]<=5&&a[2]<=5&&a[4]<(oldGoals[a[3]]||12)&&
-    (a.length===5||(source(a[5])&&Array.isArray(a[6])&&a[6].length===2&&a[6].every(b=>Array.isArray(b)&&b.every(part))))
-  return a?.version===5&&[a.cash,a.level,a.mill,a.order].every(nat)&&a.level<=5&&a.mill<=5&&
-    source(a.machine)&&Array.isArray(a.installed)&&a.installed.every(k=>job(a.order)[1].includes(k))&&
-    new Set(a.installed).size===a.installed.length&&Array.isArray(a.trays)&&a.trays.length===2&&
-    a.trays.every((k,i)=>k===null||(part(k)&&k%2===i&&job(a.order)[1].includes(k)&&!a.installed.includes(k)))
+export const heroes = [
+  {
+    name: "Искра",
+    element: "Огонь",
+    color: "#ff895e",
+    fur: "#ffad59",
+    trait: "Вспыльчивая",
+    skill: "Взрыв по площади",
+    damage: 17,
+    delay: 1.1,
+  },
+  {
+    name: "Роса",
+    element: "Вода",
+    color: "#62d9ff",
+    fur: "#aecffa",
+    trait: "Невозмутимая",
+    skill: "Замедляет на 40%",
+    damage: 11,
+    delay: 0.74,
+  },
+  {
+    name: "Листик",
+    element: "Природа",
+    color: "#a6ea69",
+    fur: "#f6e6be",
+    trait: "Непоседа",
+    skill: "Быстрые выстрелы",
+    damage: 7,
+    delay: 0.33,
+  },
+];
+export const pads = [
+  [155, 171],
+  [323, 48],
+  [425, 172],
+  [610, 173],
+  [804, 182],
+  [310, 329],
+  [102, 320],
+  [530, 330],
+  [705, 478],
+];
+export const route = [
+  [0, 91],
+  [648, 91],
+];
+function turn(x, y, direction) {
+  for (let i = 1; i <= 24; i++) {
+    const t = -Math.PI / 2 + (direction * Math.PI * i) / 24;
+    route.push([x + 82 * Math.cos(t), y + 82 * Math.sin(t)]);
+  }
 }
-
-// Keep blueprint IDs stable for existing saves, independent of catalog order.
-export const tiers=[
-  {sales:0,ids:[0,1,2]},
-  {sales:1,ids:[3,4,5]},
-  {sales:3,ids:[9,10,11]},
-  {sales:6,ids:[6,7,8]}
-]
-export const unlockAt=id=>tiers.find(t=>t.ids.includes(id))?.sales
-export const costs=[0,0,0,90,110,130,210,240,480,75,145,95]
-export const grades=['Б/у','Хорошая','Отличная','Редкая']
-export const conditions=['Износ','Стандарт','Премиум']
-export const limit=8
-const item=p=>p&&nat(p.k)&&p.k<parts.length&&nat(p.q)&&p.q<4
-const offer=o=>o&&nat(o.id)&&o.id<3&&nat(o.grade)&&o.grade<3&&nat(o.cost)
-export const salvage=p=>[5,9,15,25][p.q]
-const fresh=k=>({k,q:0})
-export function valid(a){
-  if(a?.version!==6)return legacy(a)
-  return [a.cash,a.level,a.mill,a.sales,a.plan].every(nat)&&a.level<=5&&a.mill<=5&&
-    Array.isArray(a.owned)&&a.owned.every(i=>nat(i)&&i<jobs.length)&&a.owned.includes(a.plan)&&
-    Array.isArray(a.market)&&a.market.length===3&&a.market.every(offer)&&
-    [a.stock,a.build,a.pending].every(list=>Array.isArray(list)&&list.every(item))&&
-    a.stock.length+a.pending.length<=limit&&source(a.machine)&&
-    (a.machine===null?a.pending.length===0:a.pending.length>0)&&
-    a.build.every(p=>jobs[a.plan][1].includes(p.k))&&new Set(a.build.map(p=>p.k)).size===a.build.length
-}
-
-// Premium lots have better odds of intact pairs, rare components and higher grades.
-export const odds=[[34,8],[65,20],[100,40]]
-export function roll(offer,rng=Math.random){
-  const {id,grade}=offer
-  const pair=[id*2,id*2+1]
-  if(rng()<.4)pair.reverse()
-  if(rng()>=odds[grade][0]/100)pair.pop()
-  if(rng()<odds[grade][1]/100)pair.push(6+id)
-  const thresholds=[[.7,.93,.99],[.38,.78,.96],[.10,.48,.85]][grade]
-  return pair.map(k=>{
-    const r=rng()
-    return {k,q:thresholds.filter(t=>r>=t).length}
-  })
-}
-const fields=['cash','level','mill','sales','plan','owned','stock','build','market','pending','machine','generator']
-export class Game {
-  cash=100
-  level=0
-  mill=0
-  sales=0
-  plan=0
-  owned=[0,1,2]
-  stock=[]
-  build=[]
-  market=[]
-  pending=[]
-  machine=null
-  generator=false
-  elapsed=0
-  buff=0
-  cooldown=0
-  timer=0
-  refresh=0
-  toast=''
-  remaining=0
-  constructor(data,save=()=>{},rng=Math.random){
-    this.write=save
-    this.rng=rng
-    if(valid(data)&&data.version===6){
-      for(const key of fields)this[key]=structuredClone(data[key])
-      return
+turn(648, 173, 1);
+route.push([240, 255]);
+turn(240, 337, -1);
+route.push([817, 419]);
+export const length = route
+  .slice(1)
+  .reduce(
+    (s, [x, y], i) => s + Math.hypot(x - route[i][0], y - route[i][1]),
+    0,
+  );
+function position(m) {
+  let d = m.d;
+  for (let i = 1; i < route.length; i++) {
+    let [x, y] = route[i - 1],
+      dx = route[i][0] - x,
+      dy = route[i][1] - y,
+      l = Math.hypot(dx, dy);
+    if (d <= l) {
+      m.x = x + (dx * d) / l;
+      m.y = y + (dy * d) / l;
+      return;
     }
-    if(legacy(data)){
-      const old=Array.isArray(data)
-      const [cash,level,mill,n]=old?data:[data.cash,data.level,data.mill,data.order]
-      this.cash=cash
-      this.level=level
-      this.mill=mill
-      this.sales=n
-      this.generator=n>=9
-      this.plan=jobs.indexOf(job(n))
-      this.owned=jobs.map((_,i)=>i).filter(i=>i<3||(i<=n&&i<9))
-      this.build=(old?this.required.slice(0,Math.floor(data[4]*this.required.length/(oldGoals[n]||12))):data.installed).map(fresh)
-      if(!old)this.stock=data.trays.filter(part).map(fresh)
-      this.machine=(old?data[5]:data.machine)??null
-      if(this.busy)this.pending=[2*this.machine,2*this.machine+1].map(fresh)
-    }
-    this.restock()
-    if(!valid(data))this.market[0]={id:0,grade:2,cost:32}
-    this.diversify(2)
-    this.save()
+    d -= l;
   }
-  save(){
-    const data={version:6}
-    for(const key of fields)data[key]=structuredClone(this[key])
-    this.write(data)
+}
+export const multiplier = (a, b) =>
+  a === b ? 1 : (b + 1) % 3 === a ? 1.6 : 0.6;
+// Fire beats nature, nature beats water, water beats fire.
+export const mastery = (x) => Math.min(10, Math.floor(Math.sqrt(x / 8)));
+export const radius = (c) => 155 + c.rank * 12;
+export const waves = 10;
+export function game(xp = [0, 0, 0]) {
+  return {
+    xp,
+    gold: 120,
+    hp: 10,
+    wave: 0,
+    phase: "ready",
+    cats: pads.map(() => null),
+    mobs: [],
+    fx: [],
+    time: 0,
+  };
+}
+export function place(g, id, i, from = null) {
+  if (!["ready", "fight"].includes(g.phase) || i === from) return false;
+  const source = from === null ? { id, rank: 1, cd: 0 } : g.cats[from],
+    dest = g.cats[i];
+  if (!source || source.id !== id || !pads[i] || (from === null && g.gold < 40))
+    return false;
+  if (dest && (dest.id !== id || dest.rank !== source.rank || dest.rank >= 3))
+    return false;
+  if (from === null) g.gold -= 40;
+  else g.cats[from] = null;
+  g.cats[i] = {
+    ...source,
+    rank: source.rank + Number(!!dest),
+    cd: Math.max(source.cd, dest?.cd || 0),
+  };
+  return true;
+}
+export function start(g) {
+  if (g.phase !== "ready" || !g.cats.some(Boolean)) return;
+  g.phase = "fight";
+  g.wave++;
+  g.left = 7 + g.wave;
+  g.timer = 0;
+}
+const distance = (m, x, y) => Math.hypot(m.x - x, m.y - y);
+export function tick(g, dt) {
+  if (g.phase !== "fight") return;
+  g.time += dt;
+  g.fx = g.fx.filter((f) => (f.life -= dt) > 0);
+  if (g.left && (g.timer -= dt) <= 0) {
+    const boss = g.wave % 5 === 0 && g.left === 1;
+    const hp = Math.round((68 + g.wave ** 2 * 2.6) * (boss ? 3 : 1));
+    g.mobs.push({ hp, max: hp, boss, id: (g.wave - 1) % 3, d: 0, slow: 0 });
+    g.left--;
+    g.timer = 0.93 - g.wave * 0.036;
   }
-  get stage(){return Math.min(2,Math.floor(this.sales/3))}
-  get task(){return jobs[this.plan]}
-  get required(){return this.task[1]}
-  get installed(){return this.build.map(p=>p.k)}
-  get duration(){return 2.4-.28*this.level}
-  get busy(){return this.machine!==null}
-  get complete(){return this.required.every(k=>this.installed.includes(k))}
-  get quality(){return this.build.reduce((sum,p)=>sum+p.q,0)/this.required.length}
-  get price(){return Math.round((this.task[2]+this.mill*20)*(1+this.quality*.35))}
-  get free(){return limit-this.stock.length-this.pending.length}
-  needed(k){return this.required.includes(k)&&!this.installed.includes(k)}
-  missing(k){return this.needed(k)&&!this.stock.some(p=>p.k===k)}
-  targets(id){return [id*2,id*2+1,id+6].filter(k=>this.missing(k))}
-  restock(){
-    const first=Math.floor(this.rng()*3)
-    this.market=[first,(first+1+Math.floor(this.rng()*2))%3,Math.floor(this.rng()*3)].map(id=>this.lot(id))
+  for (const m of g.mobs) {
+    m.slow -= dt;
+    m.d +=
+      dt * (70 + g.wave * 5) * (m.boss ? 0.72 : 1) * (m.slow > 0 ? 0.6 : 1);
+    if (m.d >= length) {
+      m.hp = 0;
+      g.hp = Math.max(0, g.hp - (m.boss ? 5 : 1));
+      if (!g.hp) {
+        g.phase = "lost";
+        return;
+      }
+    } else position(m);
   }
-  diversify(slot){
-    const id=this.market[slot].id
-    if(this.market.every(o=>o.id===id))this.market[slot].id=(id+1+Math.floor(this.rng()*2))%3
-  }
-  lot(id=Math.floor(this.rng()*3)){
-    const grade=Math.floor(this.rng()*3)
-    return {id,grade,cost:[10,19,32][grade]+Math.floor(this.rng()*5)}
-  }
-  offer(slot){
-    if(slot===0&&this.market.every(o=>o.cost>this.cash))return {id:this.market[0].id,grade:0,cost:0}
-    return this.market[slot]
-  }
-  reroll(){
-    if(this.refresh>0)return
-    this.restock()
-    this.refresh=5
-    this.save()
-  }
-  start(slot){
-    const lot=this.offer(slot)
-    if(this.busy||!lot)return false
-    if(this.cash<lot.cost)return this.message('Не хватает $'+(lot.cost-this.cash))
-    if(this.free<3)return this.message('Нужно 3 места. Продай лишние детали')
-    this.cash-=lot.cost
-    this.machine=lot.id
-    this.pending=roll(lot,this.rng)
-    this.market[slot]=this.lot()
-    this.diversify(slot)
-    this.elapsed=0
-    this.save()
-    return true
-  }
-  strike(){if(this.busy)this.elapsed=Math.min(this.duration,this.elapsed+.32)}
-  message(text){this.toast=text;this.remaining=2.2;return false}
-  pet(){
-    if(this.cooldown>0)return this.message('Болтик отдыхает ещё '+Math.ceil(this.cooldown)+' с')
-    this.cooldown=45
-    this.buff=12
-    this.message('Мур-р! Цена изделия ×2')
-  }
-  cost(key){return (key==='mill'?50:25)*(this[key]+1)**2}
-  upgrade(key){
-    const cost=this.cost(key)
-    if(this[key]>=5)return
-    if(this.cash<cost)return this.message('Не хватает $'+(cost-this.cash))
-    this.cash-=cost
-    this[key]++
-    this.save()
-  }
-  unlocked(id){
-    return this.owned.includes(id)||this.sales>=unlockAt(id)
-  }
-  get nextTier(){
-    return tiers.find(t=>t.ids.some(id=>!this.unlocked(id)))
-  }
-  get newlyAvailable(){
-    return tiers.find(t=>t.sales===this.sales)?.ids.filter(id=>!this.owned.includes(id))??[]
-  }
-  select(id){
-    if(!jobs[id])return false
-    if(!this.unlocked(id))return this.message('Нужно продаж: '+unlockAt(id))
-    if(id===this.plan)return true
-    const cost=this.owned.includes(id)?0:costs[id]
-    if(this.cash<cost)return this.message('Не хватает $'+(cost-this.cash))
-    if(this.free<this.build.length)return this.message('Освободи места: '+(this.build.length-this.free))
-    this.cash-=cost
-    if(cost)this.owned.push(id)
-    this.stock.push(...this.build)
-    this.build=[]
-    this.plan=id
-    this.save()
-    return true
-  }
-  sell(slot){
-    const p=this.stock[slot]
-    if(!p)return
-    this.cash+=salvage(p)
-    this.stock.splice(slot,1)
-    this.save()
-  }
-  install(slot){
-    const p=this.stock[slot]
-    if(!p||!this.required.includes(p.k))return this.message('Нужен другой чертёж')
-    const index=this.build.findIndex(old=>old.k===p.k)
-    if(index<0)this.build.push(...this.stock.splice(slot,1))
-    else [this.build[index],this.stock[slot]]=[p,this.build[index]]
-    this.save()
-    return true
-  }
-  deliver(){
-    if(!this.complete)return 0
-    const amount=this.price*(this.buff>0?2:1)
-    this.cash+=amount
-    this.sales++
-    this.build=[]
-    if(this.plan===8)this.generator=true
-    this.message('Продано! +$'+amount)
-    this.save()
-    return amount
-  }
-  tick(dt){
-    this.remaining-=dt
-    this.refresh=Math.max(0,this.refresh-dt)
-    this.buff=Math.max(0,this.buff-dt)
-    this.cooldown=Math.max(0,this.cooldown-dt)
-    if(this.busy){
-      this.elapsed+=dt
-      if(this.elapsed>=this.duration){
-        this.stock.push(...this.pending)
-        this.message('На склад: '+this.pending.map(p=>parts[p.k]).join(', '))
-        this.machine=null
-        this.pending=[]
-        this.save()
+  g.mobs.sort((a, b) => b.d - a.d);
+  g.cats.forEach((c, i) => {
+    if (!c || (c.cd -= dt) > 0) return;
+    const [x, y] = pads[i],
+      h = heroes[c.id];
+    const target = g.mobs.find(
+      (m) => m.hp > 0 && distance(m, x, y) <= radius(c),
+    );
+    if (!target) return;
+    c.cd = h.delay;
+    g.fx.push({ x, y, tx: target.x, ty: target.y, id: c.id, life: 0.18 });
+    for (const m of g.mobs) {
+      if (
+        m.hp <= 0 ||
+        (m !== target && (c.id !== 0 || distance(m, target.x, target.y) > 88))
+      )
+        continue;
+      if (c.id === 1) m.slow = 1.6;
+      m.hp -=
+        h.damage *
+        2.25 ** (c.rank - 1) *
+        (1 + mastery(g.xp[c.id]) * 0.08) *
+        multiplier(c.id, m.id) *
+        (m === target ? 1 : 0.55);
+      if (m.hp <= 0) {
+        g.gold += m.boss ? 25 : 5;
+        g.xp[c.id] += m.boss ? 5 : 1;
+        g.fx.push({
+          x: m.x,
+          y: m.y,
+          id: c.id,
+          life: 0.65,
+          reward: m.boss ? 25 : 5,
+        });
       }
     }
-    if(this.generator){
-      this.timer+=dt
-      if(this.timer>=5){
-        this.cash+=25*Math.floor(this.timer/5)
-        this.timer%=5
-        this.save()
-      }
-    }
+  });
+  g.mobs = g.mobs.filter((m) => m.hp > 0);
+  if (!g.left && !g.mobs.length) {
+    g.gold += 15;
+    g.phase = g.wave === waves ? "won" : "ready";
+    g.fx = [];
   }
 }
